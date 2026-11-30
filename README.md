@@ -36,7 +36,7 @@ dotnet test
 
 ## Homologação e pipelines
 
-O ambiente de homologação (compose num EC2 atrás de CloudFront, deploy via GitHub Actions) e o passo a passo completo estão em [`docs/homologacao.md`](docs/homologacao.md). Decisão de arquitetura em [`docs/adr/0004-deploy-homologacao.md`](docs/adr/0004-deploy-homologacao.md).
+A homologação roda na VPS com autenticação e fila locais. Consulte o [procedimento de operação](docs/vps.md) e o [ADR 0005](docs/adr/0005-vps.md). O [procedimento AWS](docs/homologacao.md) continua disponível para acionamento manual.
 
 ## Limites atuais
 

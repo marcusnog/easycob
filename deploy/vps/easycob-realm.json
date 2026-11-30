@@ -1,0 +1,104 @@
+{
+  "realm": "easycob",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "bruteForceProtected": true,
+  "defaultLocale": "pt-BR",
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "pt-BR",
+    "en"
+  ],
+  "groups": [
+    {
+      "name": "Owner"
+    },
+    {
+      "name": "Admin"
+    },
+    {
+      "name": "Finance"
+    },
+    {
+      "name": "Collector"
+    },
+    {
+      "name": "Viewer"
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "easycob-web",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": [
+        "${WEB_ORIGIN}/api/auth/callback"
+      ],
+      "webOrigins": [
+        "${WEB_ORIGIN}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${WEB_ORIGIN}/login"
+      },
+      "protocolMappers": [
+        {
+          "name": "empresa",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "grupos",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "full.path": "false",
+            "claim.name": "cognito:groups"
+          }
+        },
+        {
+          "name": "token_use",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "claim.name": "token_use",
+            "claim.value": "access",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "client_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "claim.name": "client_id",
+            "claim.value": "easycob-web",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -4,6 +4,8 @@ EasyCob: modular monolith — ASP.NET Core 10 (api + worker), Next.js 16 (web), 
 
 ## Continuidade do desenvolvimento
 
+- A homologação ativa roda na VPS com Docker Compose, Keycloak e ElasticMQ. Consulte `docs/vps.md` para operação, `deploy/vps/` para configuração e o ADR 0005 para a relação com o ambiente AWS.
+
 - Leia `PLANEJAMENTO.md` (fases e acompanhamento), `docs/specs/README.md` (requisitos de aceite) e os ADRs relacionados antes de escolher a próxima entrega.
 - Confira a implementação e os testes antes de marcar uma entrega como concluída. Atualize o acompanhamento no planejamento com o que foi validado e as pendências reais; infraestrutura versionada não comprova deploy, restore ou piloto executado.
 - Priorize lacunas do MVP e endurecimento da Fase 3. Evoluções da Fase 4 dependem dos gatilhos documentados; reutilize código e dependências existentes.
