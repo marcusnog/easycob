@@ -10,7 +10,7 @@ Este documento é a fonte de verdade funcional e técnica do MVP. Cada requisito
 
 O EasyCob permite que empresas mantenham clientes, emitam cobranças, registrem pagamentos e automatizem lembretes pelo WhatsApp, sempre com isolamento por empresa.
 
-Faz parte do MVP: multi-tenancy, RBAC, clientes e contatos, consentimento, cobranças e parcelas, pagamentos manuais, mensagens e régua de cobrança, indicadores financeiros, auditoria, importação/exportação e operação em AWS.
+O MVP inclui multi-tenancy, RBAC, clientes e contatos, consentimento, cobranças e parcelas, pagamentos manuais, mensagens e régua de cobrança, indicadores financeiros, auditoria, importação/exportação e operação em homologação na VPS conforme o ADR 0005.
 
 Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, microserviços físicos, Kubernetes, campanhas de marketing e aplicativo nativo.
 
@@ -26,7 +26,7 @@ Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, micro
 
 ### Regras de identidade e tenancy
 
-- **AUTH-001** A autenticação deve ser delegada ao Amazon Cognito por Authorization Code com PKCE.
+- **AUTH-001** A autenticação deve usar Authorization Code com PKCE. A VPS usa Keycloak e o ambiente AWS usa Cognito.
 - **AUTH-002** O frontend deve manter tokens apenas em cookie `httpOnly`, `secure` em produção e `sameSite=lax`.
 - **AUTH-003** Toda rota privada deve rejeitar usuário não autenticado.
 - **AUTH-004** Toda mutação deve exigir um dos papéis explicitamente autorizados.
@@ -93,7 +93,7 @@ Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, micro
 ## 8. Frontend
 
 - **WEB-001** O aplicativo deve usar Next.js App Router e componentes de servidor por padrão.
-- **WEB-002** Usuário não autenticado deve ser direcionado ao login; retorno Cognito inválido deve falhar sem gravar token.
+- **WEB-002** Usuário não autenticado deve ser direcionado ao login. Um retorno inválido do provedor deve falhar sem gravar token.
 - **WEB-003** Navegação autenticada deve oferecer Visão geral, Clientes, Cobranças, Mensagens e saída.
 - **WEB-004** Dashboard deve apresentar A receber, Em atraso e Recebido em BRL.
 - **WEB-005** Cliente deve poder ser cadastrado e listado.

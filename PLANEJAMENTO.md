@@ -203,6 +203,13 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 - Pendências de aceite do piloto: integração real PostgreSQL/RLS/SQS, E2E das três jornadas, carga, revisão de acessibilidade, runbooks e restauração comprovada. Não marcar esses itens como concluídos apenas com testes InMemory ou arquivos de infraestrutura.
 - Decisões operacionais da Fase 0 (volumes, SLO, RPO/RTO e critérios do piloto) precisam de registro antes do aceite de produção. A Fase 4 permanece condicionada às métricas e aprovações previstas.
 
+### Acompanhamento — 30/11/2026
+
+- Homologação implantada na VPS com HTTPS, PostgreSQL, seis migrations aplicadas, Keycloak e ElasticMQ com armazenamento persistente e DLQ. A autenticação usa PKCE e mantém tenant e grupos no access token assinado. A operação está descrita em [docs/vps.md](docs/vps.md).
+- Uma empresa de verificação percorreu login com troca de senha, cadastro de cliente, emissão e baixa de uma cobrança de R$ 12,34. A API e o painel confirmaram o recebimento, e o worker processou os eventos de emissão e pagamento. O primeiro acesso concorrente retornou o mesmo usuário em oito requisições.
+- Frontend `vps3` publicado em homologação. Com o Keycloak da VPS, a conta de teste acessou o painel após login PKCE e recuperou a sessão duas vezes após a remoção do cookie de acesso. O logout encerrou a sessão no provedor e o painel voltou a exigir login.
+- O envio de WhatsApp depende da integração Meta. Teste de restauração externa, carga e aceite do piloto continuam pendentes.
+
 ## 14. Critérios de aceite do MVP
 
 - Nenhum usuário consegue consultar ou alterar dados de outro tenant, inclusive por ID previsível.

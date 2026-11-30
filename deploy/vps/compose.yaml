@@ -1,0 +1,107 @@
+name: easycob
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: easycob
+      POSTGRES_PASSWORD: ${PG_ADMIN:?}
+      PG_API: ${PG_API:?}
+      PG_WORKER: ${PG_WORKER:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "easycob"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  migrate:
+    image: easycob/api:${IMAGE_TAG:?}
+    entrypoint: ["/app/migrate"]
+    command: ["--connection", "Host=postgres;Database=easycob;Username=postgres;Password=${PG_ADMIN:?}"]
+    depends_on:
+      postgres: { condition: service_healthy }
+  api:
+    image: easycob/api:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      AllowedHosts: api
+      ConnectionStrings__Postgres: Host=postgres;Database=easycob;Username=easycob_api;Password=${PG_API:?}
+      Authentication__Authority: ${WEB_ORIGIN:?}/realms/easycob
+      Authentication__Audience: easycob-web
+      WhatsApp__Enabled: "false"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+  web:
+    image: easycob/web:${IMAGE_TAG:?}
+    restart: unless-stopped
+    ports: ["${INGRESS_IP:?}:3001:3000"]
+    environment:
+      API_URL: http://api:8080
+      WEB_ORIGIN: ${WEB_ORIGIN:?}
+      KEYCLOAK_ISSUER: ${WEB_ORIGIN:?}/realms/easycob
+      OIDC_CLIENT_ID: easycob-web
+    depends_on: [api]
+  identity-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_DB: keycloak
+      POSTGRES_PASSWORD: ${KC_DB_PASSWORD:?}
+    volumes: ["identity-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  identity:
+    image: quay.io/keycloak/keycloak:26.8.2
+    restart: unless-stopped
+    command: ["start", "--import-realm"]
+    mem_limit: 1g
+    environment:
+      KC_HOSTNAME: ${WEB_ORIGIN:?}
+      WEB_ORIGIN: ${WEB_ORIGIN:?}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://identity-db/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?}
+      KC_BOOTSTRAP_ADMIN_USERNAME: infra-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?}
+    ports: ["${INGRESS_IP:?}:8180:8080"]
+    volumes: ["./easycob-realm.json:/opt/keycloak/data/import/easycob-realm.json:ro"]
+    depends_on:
+      identity-db: { condition: service_healthy }
+  queue:
+    image: softwaremill/elasticmq:1.7.1
+    restart: unless-stopped
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx256m"
+    volumes:
+      - ./elasticmq.conf:/opt/elasticmq.conf:ro
+      - queue-data:/data
+  worker:
+    image: easycob/worker:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ConnectionStrings__Postgres: Host=postgres;Database=easycob;Username=easycob_worker;Password=${PG_WORKER:?}
+      AWS__Region: us-east-1
+      AWS__QueueUrl: http://queue:9324/000000000000/easycob-events
+      AWS_ENDPOINT_URL_SQS: http://queue:9324
+      AWS_ACCESS_KEY_ID: elasticmq
+      AWS_SECRET_ACCESS_KEY: elasticmq
+      AWS_EC2_METADATA_DISABLED: "true"
+      WhatsApp__Enabled: "false"
+    depends_on:
+      queue: { condition: service_started }
+      migrate: { condition: service_completed_successfully }
+volumes:
+  postgres-data:
+  identity-data:
+  queue-data:

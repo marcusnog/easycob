@@ -1,8 +1,6 @@
-name: CD
+name: CD AWS (manual)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 env:

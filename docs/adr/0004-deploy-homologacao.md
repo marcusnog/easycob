@@ -1,6 +1,6 @@
 # ADR 0004: Deploy de homologação em EC2 com Docker Compose
 
-Status: aceito
+O [ADR 0005](0005-vps.md) substitui esta decisão para a homologação atual.
 
 ## Contexto
 

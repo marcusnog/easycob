@@ -13,8 +13,11 @@ using System.Security.Cryptography;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+var whatsAppEnabled = builder.Configuration.GetValue("WhatsApp:Enabled", true);
 if (builder.Environment.IsProduction())
-    foreach (var key in new[] { "Authentication:Authority", "Authentication:Audience", "WhatsApp:VerifyToken", "WhatsApp:AppSecret" })
+    foreach (var key in whatsAppEnabled
+        ? new[] { "Authentication:Authority", "Authentication:Audience", "WhatsApp:VerifyToken", "WhatsApp:AppSecret" }
+        : new[] { "Authentication:Authority", "Authentication:Audience" })
         if (string.IsNullOrWhiteSpace(builder.Configuration[key]) || builder.Configuration[key]!.Contains("CHANGE_ME", StringComparison.Ordinal))
             throw new InvalidOperationException($"{key} não configurado.");
 var connectionString = builder.Configuration.GetConnectionString("Postgres")
@@ -130,13 +133,25 @@ app.Use(async (context, next) =>
     }
     if (!await db.Users.AnyAsync(x => x.ExternalId == subject, context.RequestAborted))
     {
-        db.Users.Add(new User
+        var user = new User
         {
             ExternalId = subject,
             Email = context.User.FindFirstValue("email") ?? string.Empty,
             Role = ResolveRole(context.User)
-        });
-        await db.SaveChangesAsync(context.RequestAborted);
+        };
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO users (id, tenant_id, external_id, email, role, active)
+                VALUES ({user.Id}, {tenantId}, {user.ExternalId}, {user.Email}, {(int)user.Role}, {user.Active})
+                ON CONFLICT (tenant_id, external_id) DO NOTHING
+                """, context.RequestAborted);
+        }
+        else
+        {
+            db.Users.Add(user);
+            await db.SaveChangesAsync(context.RequestAborted);
+        }
     }
     await next();
     if (transaction is not null && context.Response.StatusCode < 500)
@@ -153,7 +168,7 @@ app.MapCustomers();
 app.MapBilling();
 app.MapMessaging();
 app.MapTenancy();
-app.MapWhatsAppWebhook();
+if (whatsAppEnabled) app.MapWhatsAppWebhook();
 app.MapFinance();
 app.MapAudit();
 
