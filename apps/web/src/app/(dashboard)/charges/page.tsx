@@ -23,12 +23,19 @@ async function createCharge(formData: FormData) {
   revalidatePath("/dashboard");
 }
 
-export default async function ChargesPage({ searchParams }: { searchParams: Promise<{ charge?: string }> }) {
+export default async function ChargesPage({ searchParams }: { searchParams: Promise<{ charge?: string; atrasoPagina?: string }> }) {
   let charges: Charge[] = [], customers: Customer[] = [];
   let failed = false;
   try { [charges, customers] = await Promise.all([api<Charge[]>("/charges"), api<Customer[]>("/customers")]); } catch { failed = true; }
   const byId = new Map(customers.map(customer => [customer.id, customer.name]));
-  const { charge: selectedId } = await searchParams;
+  const { charge: selectedId, atrasoPagina } = await searchParams;
+  const overduePage = /^\d{1,4}$/.test(atrasoPagina ?? "") ? Math.max(Number(atrasoPagina), 1) : 1;
+  const pageHref = (target: number) => {
+    const query = new URLSearchParams();
+    if (selectedId) query.set("charge", selectedId);
+    if (target > 1) query.set("atrasoPagina", String(target));
+    return `/charges${query.size ? `?${query}` : ""}#bulk`;
+  };
   let selected: ChargeDetail | null = null;
   if (selectedId && /^[\da-f-]{36}$/i.test(selectedId)) {
     try { selected = await api<ChargeDetail>(`/charges/${selectedId}`); } catch { /* A mensagem abaixo permite tentar novamente. */ }
@@ -41,9 +48,9 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
   let overdueCharges: Charge[] = [];
   let overdueFailed = false;
   if (canBulk) {
-    try { overdueCharges = await api<Charge[]>("/charges?status=1"); } catch { overdueFailed = true; }
+    try { overdueCharges = await api<Charge[]>(`/charges?status=1&page=${overduePage}`); } catch { overdueFailed = true; }
   }
-  const overdueTruncated = overdueCharges.length >= 50;
+  const hasNextOverdue = overdueCharges.length >= 50;
   const sendable = !!selected && selected.status !== 3 && selected.status !== 4;
   let templates: TemplateOption[] = [];
   if (canSend && (sendable || (canBulk && overdueCharges.length > 0))) {
@@ -84,7 +91,7 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
         </ul>}
       </section>}
       {canBulk && overdueFailed && <p className="error" role="alert">Não foi possível carregar as cobranças em atraso.</p>}
-      {canBulk && !failed && !overdueFailed && <BulkSend truncated={overdueTruncated} charges={overdueCharges.map(charge => ({ id: charge.id, description: charge.description, customer: byId.get(charge.customerId) ?? "—" }))} templates={templates} />}
+      {canBulk && !failed && !overdueFailed && <BulkSend key={overduePage} page={overduePage} prevHref={overduePage > 1 ? pageHref(overduePage - 1) : null} nextHref={hasNextOverdue ? pageHref(overduePage + 1) : null} charges={overdueCharges.map(charge => ({ id: charge.id, description: charge.description, customer: byId.get(charge.customerId) ?? "—" }))} templates={templates} />}
       <div className="grid split">
         <form className="card form" action={createCharge}>
           <h2>Nova cobrança</h2>
