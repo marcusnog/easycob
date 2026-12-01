@@ -9,18 +9,26 @@ internal static class MessagingEndpoints
     public static void MapMessaging(this WebApplication app)
     {
         var templates = app.MapGroup("/message-templates").RequireAuthorization();
+        templates.MapGet("/fields", () => TemplateFields.All);
         templates.MapGet("/", async (EasyCobDbContext db, CancellationToken ct) =>
             await db.MessageTemplates.OrderBy(x => x.Name).ThenByDescending(x => x.Version).ToListAsync(ct));
         templates.MapPost("/", async (TemplateRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.MetaTemplateId) || string.IsNullOrWhiteSpace(request.Language))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["template"] = ["Nome, template Meta e idioma são obrigatórios."] });
+            var parameters = request.Parameters ?? [];
+            var bodyPreview = string.IsNullOrWhiteSpace(request.BodyPreview) ? null : request.BodyPreview.Trim();
+            if (bodyPreview is { Length: > 1024 }) return Invalid("bodyPreview", "Texto de referência deve ter até 1024 caracteres.");
+            var parametersError = TemplateRenderer.Validate(parameters, bodyPreview);
+            if (parametersError is not null) return Invalid("parameters", parametersError);
             var version = await db.MessageTemplates.Where(x => x.Name == request.Name.Trim()).MaxAsync(x => (int?)x.Version, ct) ?? 0;
             var template = new MessageTemplate
             {
                 Name = request.Name.Trim(),
                 MetaTemplateId = request.MetaTemplateId.Trim(),
                 Language = request.Language.Trim(),
+                Parameters = [.. parameters],
+                BodyPreview = bodyPreview,
                 Version = version + 1
             };
             db.MessageTemplates.Add(template);
@@ -93,7 +101,7 @@ internal static class MessagingEndpoints
     private static IResult Invalid(string key, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [key] = [message] });
 }
 
-internal sealed record TemplateRequest(string Name, string MetaTemplateId, string Language);
+internal sealed record TemplateRequest(string Name, string MetaTemplateId, string Language, List<string>? Parameters, string? BodyPreview);
 internal sealed record RuleRequest(string Name, Guid MessageTemplateId, int DaysOffset);
 internal sealed record ActiveRequest(bool Active);
 internal sealed record ResolveMessageRequest(bool Sent, string? ExternalId);

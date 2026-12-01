@@ -211,6 +211,57 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/message-templates", new { name, metaTemplateId = "x", language = "pt_BR" })).StatusCode);
     }
 
+    private HttpClient AdminClient()
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Admin");
+        return client;
+    }
+
+    [Fact]
+    public async Task MessageTemplate_WithFields_PersistsParametersAndPreview()
+    {
+        var admin = AdminClient();
+        var name = $"Template {Guid.NewGuid():N}";
+        var created = await admin.PostAsJsonAsync("/message-templates", new
+        {
+            name,
+            metaTemplateId = "cobranca_teste",
+            language = "pt_BR",
+            parameters = new[] { "cliente.nome", "parcela.valor" },
+            bodyPreview = "Olá {{1}}, {{2}}"
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+
+        var list = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>("/message-templates");
+        var item = list.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal(new[] { "cliente.nome", "parcela.valor" }, item.GetProperty("parameters").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Equal("Olá {{1}}, {{2}}", item.GetProperty("bodyPreview").GetString());
+    }
+
+    [Fact]
+    public async Task MessageTemplate_UnknownField_IsBadRequest()
+    {
+        var response = await AdminClient().PostAsJsonAsync("/message-templates", new
+        {
+            name = $"Template {Guid.NewGuid():N}",
+            metaTemplateId = "cobranca_teste",
+            language = "pt_BR",
+            parameters = new[] { "cliente.cpf" }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MessageTemplate_FieldsCatalog_ReturnsEightFields()
+    {
+        var fields = await AdminClient().GetFromJsonAsync<string[]>("/message-templates/fields");
+        Assert.Equal(8, fields!.Length);
+        Assert.Contains("cliente.nome", fields);
+    }
+
     [Fact]
     public async Task MessageResolve_AmbiguousDelivery_RequiresExternalIdAndPersistsSentState()
     {
