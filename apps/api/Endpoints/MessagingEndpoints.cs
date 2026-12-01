@@ -1,5 +1,7 @@
+using EasyCob.Core.Composition;
 using EasyCob.Core.Data;
 using EasyCob.Core.Modules.Messaging;
+using EasyCob.Core.Tenancy;
 using Microsoft.EntityFrameworkCore;
 
 namespace EasyCob.Api.Endpoints;
@@ -69,6 +71,78 @@ internal static class MessagingEndpoints
             return await query.OrderByDescending(x => x.CreatedAt).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
                 .Select(x => new { x.Id, x.ChargeId, x.Status, x.ScheduledAt, x.SentAt, x.Attempts, x.FailureCode }).ToListAsync(ct);
         });
+        messages.MapPost("/preview", async (ManualMessageRequest request, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
+        {
+            var prepared = await PrepareManualAsync(request, tenant, db, ct);
+            if (prepared.Failure is not null) return prepared.Failure;
+            var template = prepared.Template!;
+            var rendered = TemplateRenderer.Render(template.Parameters, prepared.Context!.Values);
+            return Results.Ok(new
+            {
+                installmentId = prepared.Context.InstallmentId,
+                parameters = template.Parameters.Select((field, i) => new { field, value = rendered[i] }),
+                text = template.BodyPreview is null ? null : TemplateRenderer.Preview(template.BodyPreview, rendered),
+                ineligibleReason = prepared.Context.IneligibleReason ?? prepared.RecipientReason
+            });
+        }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
+        messages.MapPost("/manual", async (ManualMessageRequest request, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
+        {
+            var key = http.Request.Headers["Idempotency-Key"].ToString().Trim();
+            if (key.Length > 64) return Invalid("Idempotency-Key", "Idempotency-Key deve ter até 64 caracteres.");
+            if (key.Length != 0)
+            {
+                var existingId = await db.Messages.Where(x => x.IdempotencyKey == key).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
+                if (existingId is { } same) return Results.Accepted($"/messages/{same}", new { id = same });
+            }
+
+            var prepared = await PrepareManualAsync(request, tenant, db, ct);
+            if (prepared.Failure is not null) return prepared.Failure;
+            var context = prepared.Context!;
+            var reason = context.IneligibleReason ?? prepared.RecipientReason;
+            if (reason is not null || prepared.Phone is null) return Results.UnprocessableEntity(new { reason });
+
+            // MSG-023: bloqueia duplicidade para a mesma parcela e template.
+            var recentSince = DateTimeOffset.UtcNow.AddHours(-24);
+            var duplicate = await db.Messages.AnyAsync(x =>
+                x.InstallmentId == context.InstallmentId && x.MessageTemplateId == request.MessageTemplateId
+                && (x.Status == MessageStatus.Pending || x.Status == MessageStatus.Sending
+                    || ((x.Status == MessageStatus.Sent || x.Status == MessageStatus.Delivered || x.Status == MessageStatus.Read)
+                        && (x.SentAt ?? x.CreatedAt) >= recentSince)), ct);
+            if (duplicate) return Results.Conflict(new { error = "Já existe mensagem para esta parcela e template." });
+
+            var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == context.CustomerId, ct);
+            if (conversation is null)
+            {
+                conversation = new Conversation { CustomerId = context.CustomerId, LastMessageAt = DateTimeOffset.UtcNow };
+                db.Conversations.Add(conversation);
+            }
+            var message = new Message
+            {
+                ConversationId = conversation.Id,
+                ChargeId = request.ChargeId,
+                InstallmentId = context.InstallmentId,
+                MessageTemplateId = request.MessageTemplateId,
+                Recipient = prepared.Phone,
+                Origin = MessageOrigin.Manual,
+                ScheduledAt = DateTimeOffset.UtcNow,
+                IdempotencyKey = key.Length == 0 ? null : key
+            };
+            db.Messages.Add(message);
+            db.Audit(http.User, "message.manual-sent", nameof(Message), message.Id);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException) when (key.Length != 0)
+            {
+                // Corrida na mesma Idempotency-Key: o índice único rejeitou a segunda; devolve a mensagem vencedora.
+                db.ChangeTracker.Clear();
+                var winner = await db.Messages.Where(x => x.IdempotencyKey == key).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
+                if (winner is null) throw;
+                return Results.Accepted($"/messages/{winner}", new { id = winner });
+            }
+            return Results.Accepted($"/messages/{message.Id}", new { id = message.Id });
+        }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
         messages.MapPost("/{id:guid}/retry", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             var message = await db.Messages.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -98,10 +172,31 @@ internal static class MessagingEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin"));
     }
 
+    private sealed record ManualPrepared(
+        IResult? Failure, MessageTemplate? Template, ChargeMessageContext? Context, string? Phone, string? RecipientReason);
+
+    /// <summary>Valida cobrança/template/parcela e resolve contexto e destinatário (compartilhado por preview e envio).</summary>
+    private static async Task<ManualPrepared> PrepareManualAsync(ManualMessageRequest request, TenantContext tenant, EasyCobDbContext db, CancellationToken ct)
+    {
+        if (!await db.Charges.AnyAsync(x => x.Id == request.ChargeId, ct)) return new(Results.NotFound(), null, null, null, null);
+        var template = await db.MessageTemplates.SingleOrDefaultAsync(x => x.Id == request.MessageTemplateId, ct);
+        if (template is null) return new(Results.NotFound(), null, null, null, null);
+        var timeZoneId = await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(timeZoneId)).DateTime);
+        var context = await ChargeMessageContext.LoadAsync(db, tenant.TenantId, request.ChargeId, request.InstallmentId, today, ct);
+        if (context is null)
+            return request.InstallmentId is null
+                ? new(Results.NotFound(), null, null, null, null)
+                : new(Invalid("installmentId", "Parcela não pertence a esta cobrança."), null, null, null, null);
+        var (phone, recipientReason) = await MessageRecipient.ResolveAsync(db, tenant.TenantId, context.CustomerId, ct);
+        return new(null, template, context, phone, recipientReason);
+    }
+
     private static IResult Invalid(string key, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [key] = [message] });
 }
 
 internal sealed record TemplateRequest(string Name, string MetaTemplateId, string Language, List<string>? Parameters, string? BodyPreview);
 internal sealed record RuleRequest(string Name, Guid MessageTemplateId, int DaysOffset);
+internal sealed record ManualMessageRequest(Guid ChargeId, Guid MessageTemplateId, Guid? InstallmentId);
 internal sealed record ActiveRequest(bool Active);
 internal sealed record ResolveMessageRequest(bool Sent, string? ExternalId);

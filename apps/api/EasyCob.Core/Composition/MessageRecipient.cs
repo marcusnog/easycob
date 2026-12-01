@@ -1,0 +1,25 @@
+using EasyCob.Core.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace EasyCob.Core.Composition;
+
+/// <summary>Resolve o telefone de WhatsApp de um cliente respeitando opt-in e opt-out dos contatos.</summary>
+public static class MessageRecipient
+{
+    /// <summary>
+    /// Retorna o telefone do primeiro contato do cliente com opt-in, telefone e sem opt-out. Sem destinatário,
+    /// <c>IneligibleReason</c> é <c>opt-out</c> quando algum contato revogou o consentimento, senão <c>no-opt-in</c>.
+    /// Restringe explicitamente a <paramref name="tenantId"/> (ignora os filtros globais, como o worker).
+    /// </summary>
+    public static async Task<(string? Phone, string? IneligibleReason)> ResolveAsync(
+        EasyCobDbContext db, Guid tenantId, Guid customerId, CancellationToken ct)
+    {
+        var contacts = await db.Contacts.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.CustomerId == customerId)
+            .OrderBy(x => x.Id)
+            .ToListAsync(ct);
+        var eligible = contacts.FirstOrDefault(x => x.WhatsAppOptIn && x.Phone != null && x.OptOutAt == null);
+        if (eligible is not null) return (eligible.Phone, null);
+        return (null, contacts.Any(x => x.OptOutAt != null) ? "opt-out" : "no-opt-in");
+    }
+}
