@@ -14,6 +14,7 @@ namespace EasyCob.IntegrationTests;
 /// <summary>
 /// Caracteriza o POST /charges: deve permanecer igual antes e depois da extração para o ChargeIssuer.
 /// </summary>
+[Collection(ApiTestCollection.Name)]
 public sealed class ChargeIssuerCharacterizationTests : IClassFixture<EasyCobApiFactory>
 {
     private readonly EasyCobApiFactory factory;

@@ -88,6 +88,80 @@ internal static class BillingEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance"));
+
+        MapProducts(app);
+    }
+
+    private static void MapProducts(WebApplication app)
+    {
+        var products = app.MapGroup("/products").RequireAuthorization();
+
+        products.MapGet("/", async (string? search, int? page, EasyCobDbContext db, CancellationToken ct) =>
+        {
+            var query = db.Products.Where(x => x.ArchivedAt == null);
+            if (!string.IsNullOrWhiteSpace(search))
+                query = query.Where(x => EF.Functions.ILike(x.Name, $"%{search.Trim()}%"));
+            return await query.OrderBy(x => x.Name).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
+                .Select(x => new { x.Id, x.Name, x.Description, x.UnitPrice, x.CreatedAt }).ToListAsync(ct);
+        });
+
+        products.MapGet("/{id:guid}", async (Guid id, EasyCobDbContext db, CancellationToken ct) =>
+        {
+            var product = await db.Products.Where(x => x.Id == id && x.ArchivedAt == null)
+                .Select(x => new { x.Id, x.Name, x.Description, x.UnitPrice, x.CreatedAt }).SingleOrDefaultAsync(ct);
+            return product is null ? Results.NotFound() : Results.Ok(product);
+        });
+
+        products.MapPost("/", async (ProductRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        {
+            var errors = ValidateProduct(request, out var unitPrice);
+            if (errors.Count != 0) return Results.ValidationProblem(errors);
+
+            var product = new Product { Name = request.Name.Trim(), Description = EmptyToNull(request.Description), UnitPrice = unitPrice };
+            db.Products.Add(product);
+            db.Audit(http.User, "product.created", nameof(Product), product.Id);
+            await db.SaveChangesAsync(ct);
+            return Results.Created($"/products/{product.Id}", new { product.Id });
+        }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance"));
+
+        products.MapPut("/{id:guid}", async (Guid id, ProductRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        {
+            var errors = ValidateProduct(request, out var unitPrice);
+            if (errors.Count != 0) return Results.ValidationProblem(errors);
+            var product = await db.Products.SingleOrDefaultAsync(x => x.Id == id && x.ArchivedAt == null, ct);
+            if (product is null) return Results.NotFound();
+
+            product.Name = request.Name.Trim();
+            product.Description = EmptyToNull(request.Description);
+            product.UnitPrice = unitPrice;
+            db.Audit(http.User, "product.updated", nameof(Product), id);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance"));
+
+        products.MapDelete("/{id:guid}", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        {
+            var product = await db.Products.SingleOrDefaultAsync(x => x.Id == id && x.ArchivedAt == null, ct);
+            if (product is null) return Results.NotFound();
+            product.ArchivedAt = DateTimeOffset.UtcNow;
+            db.Audit(http.User, "product.archived", nameof(Product), id);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin"));
+    }
+
+    // Os limites de tamanho são a única barreira: a coluna é text e o banco não os impõe.
+    private static Dictionary<string, string[]> ValidateProduct(ProductRequest request, out decimal unitPrice)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var name = request.Name?.Trim();
+        if (string.IsNullOrEmpty(name)) errors["name"] = ["Nome é obrigatório."];
+        else if (name.Length > 120) errors["name"] = ["Nome deve ter no máximo 120 caracteres."];
+        if (request.Description is { } description && description.Trim().Length > 500)
+            errors["description"] = ["Descrição deve ter no máximo 500 caracteres."];
+        unitPrice = decimal.Round(request.UnitPrice, 2, MidpointRounding.AwayFromZero);
+        if (unitPrice <= 0) errors["unitPrice"] = ["Preço deve ser pelo menos 0,01."];
+        return errors;
     }
 
     private static void AddEvent(EasyCobDbContext db, string type, object payload) =>
@@ -97,4 +171,5 @@ internal static class BillingEndpoints
 }
 
 internal sealed record CreateChargeRequest(Guid CustomerId, string Description, decimal Amount, DateOnly FirstDueDate, int Installments = 1);
+internal sealed record ProductRequest(string Name, string? Description, decimal UnitPrice);
 internal sealed record PaymentRequest(decimal Amount, string? ExternalId);
