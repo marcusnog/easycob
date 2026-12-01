@@ -10,14 +10,17 @@ type Subscription = {
 };
 type Customer = { id: string; name: string };
 
-export default async function SubscriptionsPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+export default async function SubscriptionsPage({ searchParams }: { searchParams: Promise<{ status?: string; page?: string }> }) {
   const params = await searchParams;
   const status = /^[0-3]$/.test(params.status ?? "") ? params.status : undefined;
+  const requestedPage = Number(params.page ?? 1);
+  const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const query = (target: number) => new URLSearchParams({ ...(status ? { status } : {}), page: String(target) }).toString();
   const role = await currentRole();
   const canWrite = canManageFinance(role);
   let subscriptions: Subscription[] = [];
   let failed = false;
-  try { subscriptions = await api<Subscription[]>(`/subscriptions${status ? `?status=${status}` : ""}`); } catch { failed = true; }
+  try { subscriptions = await api<Subscription[]>(`/subscriptions?${query(page)}`); } catch { failed = true; }
   // Busca cada cliente da página por id (no máximo 50); arquivado ou inexistente (404) vira "—".
   const customerIds = [...new Set(subscriptions.map(item => item.customerId))].slice(0, 50);
   const found = await Promise.all(customerIds.map(async id => {
@@ -48,7 +51,7 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
         {failed ? (
           <p className="error" role="alert">Não foi possível carregar as assinaturas.</p>
         ) : subscriptions.length === 0 ? (
-          <p className="empty"><strong>Nenhuma assinatura encontrada</strong>Crie uma assinatura a partir da tela de <Link href="/customers">Clientes</Link>.</p>
+          <p className="empty"><strong>{page > 1 ? "Nenhuma assinatura nesta página" : "Nenhuma assinatura encontrada"}</strong>Crie uma assinatura a partir da tela de <Link href="/customers">Clientes</Link>.</p>
         ) : (
           <table>
             <thead><tr><th>Cliente</th><th>Descrição</th><th>Valor</th><th>Dia</th><th>Próximo vencimento</th><th>Situação</th>{canWrite && <th>Ações</th>}</tr></thead>
@@ -65,6 +68,10 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
             ))}</tbody>
           </table>
         )}
+        {!failed && (page > 1 || subscriptions.length === 50) && <nav className="pagination" aria-label="Paginação das assinaturas">
+          {page > 1 && <Link className="btn btn-secondary" href={`/subscriptions?${query(page - 1)}`}>Anterior</Link>}
+          {subscriptions.length === 50 && <Link className="btn btn-secondary" href={`/subscriptions?${query(page + 1)}`}>Próxima</Link>}
+        </nav>}
       </section>
     </>
   );
