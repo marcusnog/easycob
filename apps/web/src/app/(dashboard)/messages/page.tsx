@@ -2,19 +2,24 @@ import { api } from "@/lib/api";
 import ConfigForms from "./config-forms";
 import { retryMessage, setRuleActive } from "./actions";
 import ReconciliationForm from "./reconciliation-form";
+import { cancelReasonLabel } from "./labels";
 
-type Message = { id: string; chargeId?: string; status: number; scheduledAt: string; sentAt?: string; attempts: number; failureCode?: string };
+type Message = {
+  id: string; chargeId?: string; installmentId?: string | null; status: number; origin: number; scheduledAt: string; sentAt?: string; attempts: number;
+  failureCode?: string; cancelReason?: string | null; templateName?: string | null; templateVersion?: number | null;
+};
 type Template = { id: string; name: string; metaTemplateId: string; language: string; version: number };
 type Rule = { id: string; name: string; messageTemplateId: string; daysOffset: number; active: boolean };
-const statuses = ["Pendente", "Enviada", "Entregue", "Lida", "Falhou", "Enviando"];
-const pillClass = ["warn", "info", "ok", "ok", "bad", "info"];
+const statuses = ["Pendente", "Enviada", "Entregue", "Lida", "Falhou", "Enviando", "Cancelada"];
+const pillClass = ["warn", "info", "ok", "ok", "bad", "info", ""];
+const origins = ["Régua", "Manual", "Lote"];
 
 export default async function MessagesPage() {
   let messages: Message[] = [];
-  let templates: Template[] = [], rules: Rule[] = [];
+  let templates: Template[] = [], rules: Rule[] = [], fields: string[] = [];
   let role = 4;
   let failed = false;
-  try { [messages, templates, rules, { role }] = await Promise.all([api<Message[]>("/messages"), api<Template[]>("/message-templates"), api<Rule[]>("/collection-rules"), api<{ role: number }>("/tenant/me")]); } catch { failed = true; }
+  try { [messages, templates, rules, { role }, fields] = await Promise.all([api<Message[]>("/messages"), api<Template[]>("/message-templates"), api<Rule[]>("/collection-rules"), api<{ role: number }>("/tenant/me"), api<string[]>("/message-templates/fields")]); } catch { failed = true; }
   const templateNames = new Map(templates.map(template => [template.id, `${template.name} · v${template.version}`]));
 
   return (
@@ -27,7 +32,7 @@ export default async function MessagesPage() {
         </div>
       </div>
       {role <= 1 && <>
-        <ConfigForms templates={templates} />
+        <ConfigForms templates={templates} fields={fields} />
         <section className="card table-wrap" style={{ margin: "1.5rem 0" }} aria-labelledby="rules-list">
           <div className="table-card-header"><h2 id="rules-list">Regras da régua</h2><span className="pill">{rules.length} regra(s)</span></div>
           {rules.length === 0 ? <p className="muted">Nenhuma regra configurada.</p> : <table>
@@ -53,13 +58,16 @@ export default async function MessagesPage() {
           <p className="empty"><strong>Nenhuma mensagem agendada</strong>As cobranças pendentes geram mensagens de WhatsApp automaticamente.</p>
         ) : (
           <table>
-            <thead><tr><th>Agendamento</th><th>Status</th><th>Tentativas</th><th>Falha</th><th>Ação</th></tr></thead>
+            <thead><tr><th>Agendamento</th><th>Origem</th><th>Template</th><th>Parcela</th><th>Status</th><th>Tentativas</th><th>Motivo</th><th>Ação</th></tr></thead>
             <tbody>{messages.map(message =>
               <tr key={message.id}>
                 <td data-label="Agendamento">{new Date(message.scheduledAt).toLocaleString("pt-BR")}</td>
+                <td data-label="Origem">{origins[message.origin] ?? "—"}</td>
+                <td data-label="Template">{message.templateName ? `${message.templateName} · v${message.templateVersion}` : "—"}</td>
+                <td data-label="Parcela">{message.installmentId ? <span title={message.installmentId}>Parcela vinculada</span> : "—"}</td>
                 <td data-label="Status"><span className={`pill ${pillClass[message.status] ?? ""}`}>{statuses[message.status] ?? "Desconhecido"}</span></td>
                 <td data-label="Tentativas">{message.attempts}</td>
-                <td data-label="Falha" className="muted">{message.failureCode || "—"}</td>
+                <td data-label="Motivo" className="muted">{message.cancelReason ? <span title={message.cancelReason}>{cancelReasonLabel(message.cancelReason)}</span> : message.failureCode || "—"}</td>
                 <td data-label="Ação">{message.status === 4 && (role <= 1 || role === 3) ? <form action={retryMessage.bind(null, message.id)}><button className="btn btn-secondary" type="submit">Reenviar</button></form> : message.status === 5 && role <= 1 ? <ReconciliationForm messageId={message.id} /> : "—"}</td>
               </tr>
             )}</tbody>

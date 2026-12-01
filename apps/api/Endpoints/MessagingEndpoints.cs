@@ -70,7 +70,21 @@ internal static class MessagingEndpoints
             var query = db.Messages.AsQueryable();
             if (status.HasValue) query = query.Where(x => x.Status == status);
             return await query.OrderByDescending(x => x.CreatedAt).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
-                .Select(x => new { x.Id, x.ChargeId, x.Status, x.ScheduledAt, x.SentAt, x.Attempts, x.FailureCode }).ToListAsync(ct);
+                .Select(x => new
+                {
+                    x.Id,
+                    x.ChargeId,
+                    x.InstallmentId,
+                    x.Status,
+                    x.Origin,
+                    x.ScheduledAt,
+                    x.SentAt,
+                    x.Attempts,
+                    x.FailureCode,
+                    x.CancelReason,
+                    TemplateName = db.MessageTemplates.Where(t => t.Id == x.MessageTemplateId).Select(t => t.Name).FirstOrDefault(),
+                    TemplateVersion = db.MessageTemplates.Where(t => t.Id == x.MessageTemplateId).Select(t => (int?)t.Version).FirstOrDefault()
+                }).ToListAsync(ct);
         });
         messages.MapPost("/preview", async (ManualMessageRequest request, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {

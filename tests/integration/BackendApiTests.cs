@@ -623,6 +623,30 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Equal("duplicate", item.Reason);
     }
 
+    [Fact]
+    public async Task Messages_List_IncludesOriginAndTemplate()
+    {
+        var seed = await SeedManualAsync();
+        var created = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+        var id = (await created.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        string templateName;
+        int templateVersion;
+        using (var scope = ScopeFor(EasyCobApiFactory.FirstTenant))
+        {
+            var template = await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().MessageTemplates.SingleAsync(x => x.Id == seed.TemplateId);
+            (templateName, templateVersion) = (template.Name, template.Version);
+        }
+
+        var list = await ClientAs("Viewer").GetFromJsonAsync<System.Text.Json.JsonElement>("/messages");
+
+        var item = list.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal((int)EasyCob.Core.Modules.Messaging.MessageOrigin.Manual, item.GetProperty("origin").GetInt32());
+        Assert.Equal(seed.Installments[0], item.GetProperty("installmentId").GetGuid());
+        Assert.Equal(templateName, item.GetProperty("templateName").GetString());
+        Assert.Equal(templateVersion, item.GetProperty("templateVersion").GetInt32());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, item.GetProperty("cancelReason").ValueKind);
+    }
+
     private HttpClient ClientAs(string role)
     {
         var client = factory.CreateClient();
