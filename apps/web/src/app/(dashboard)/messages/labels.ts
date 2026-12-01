@@ -16,6 +16,7 @@ const cancelReasonLabels: Record<string, string> = {
   "charge-paid": "Cobrança já paga",
   "installment-paid": "Parcela já paga",
   "customer-archived": "Cliente arquivado",
+  "duplicate": "Já enviada recentemente ou pendente",
 };
 
 export const fieldLabel = (field: string) => fieldLabels[field] ?? field;

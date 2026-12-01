@@ -4,10 +4,15 @@ import SubmitButton from "@/components/submit-button";
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
 import PaymentForm from "./payment-form";
+import WhatsAppSend, { type TemplateOption } from "./whatsapp-send";
+import BulkSend from "./bulk-send";
 
 type Customer = { id: string; name: string };
 type Charge = { id: string; customerId: string; description: string; amount: number; dueDate: string; status: number };
-type ChargeDetail = Charge & { payments: { id: string; amount: number; paidAt: string }[] };
+type ChargeDetail = Charge & { payments: { id: string; amount: number; paidAt: string }[]; installments?: { id: string; number: number; amount: number; dueDate: string }[] };
+type Template = { id: string; name: string; version: number };
+const sendRoles = ["Owner", "Admin", "Finance", "Collector"];
+const bulkRoles = ["Owner", "Admin", "Finance"];
 const statuses = ["Aberta", "Em atraso", "Parcial", "Paga", "Cancelada"];
 const pillClass = ["info", "bad", "warn", "ok", "warn"];
 
@@ -28,6 +33,22 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
   if (selectedId && /^[\da-f-]{36}$/i.test(selectedId)) {
     try { selected = await api<ChargeDetail>(`/charges/${selectedId}`); } catch { /* A mensagem abaixo permite tentar novamente. */ }
   }
+  // Perfil desconhecido (falha ao ler /tenant/me): exibe as ações e deixa a API recusar com 403.
+  const role = await api<{ role: string }>("/tenant/me").then(me => me.role, () => null);
+  const canSend = role === null || sendRoles.includes(role);
+  const canBulk = role === null || bulkRoles.includes(role);
+  const overdueCharges = charges.filter(charge => charge.status === 1);
+  const sendable = !!selected && selected.status !== 3 && selected.status !== 4;
+  let templates: TemplateOption[] = [];
+  if (canSend && (sendable || (canBulk && overdueCharges.length > 0))) {
+    try {
+      const all = await api<Template[]>("/message-templates");
+      const latest = new Map<string, Template>();
+      for (const template of all) { const current = latest.get(template.name); if (!current || template.version > current.version) latest.set(template.name, template); }
+      templates = [...latest.values()].map(template => ({ id: template.id, label: `${template.name} · v${template.version}` }));
+    } catch { /* Sem templates, os formulários mostram o aviso de cadastro. */ }
+  }
+  const installmentOptions = (selected?.installments ?? []).map(item => ({ id: item.id, number: item.number, amount: money(item.amount), dueDate: new Date(`${item.dueDate}T00:00:00`).toLocaleDateString("pt-BR") }));
   const paid = selected ? selected.payments.reduce((sum, payment) => sum + Math.round(payment.amount * 100), 0) / 100 : 0;
   const balance = selected ? (Math.round(selected.amount * 100) - Math.round(paid * 100)) / 100 : 0;
 
@@ -50,11 +71,13 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
         <p><span className={`pill ${pillClass[selected.status] ?? ""}`}>{statuses[selected.status]}</span></p>
         {selected.status !== 3 && selected.status !== 4 && balance > 0 && <PaymentForm key={selected.id} chargeId={selected.id} balance={balance} externalId={randomUUID()} />}
         {selected.status === 3 && <p className="success" role="status">Cobrança quitada. Baixa concluída.</p>}
+        {canSend && sendable && <WhatsAppSend key={selected.id} chargeId={selected.id} templates={templates} installments={installmentOptions} />}
         <h2>Histórico de pagamentos</h2>
         {selected.payments.length === 0 ? <p className="muted">Nenhum pagamento registrado.</p> : <ul className="settings-list">
           {selected.payments.map(payment => <li key={payment.id}><time dateTime={payment.paidAt}>{new Date(payment.paidAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} (Brasília)</time><strong>{money(payment.amount)}</strong></li>)}
         </ul>}
       </section>}
+      {canBulk && !failed && <BulkSend charges={overdueCharges.map(charge => ({ id: charge.id, description: charge.description, customer: byId.get(charge.customerId) ?? "—" }))} templates={templates} />}
       <div className="grid split">
         <form className="card form" action={createCharge}>
           <h2>Nova cobrança</h2>
