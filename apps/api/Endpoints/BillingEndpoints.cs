@@ -47,51 +47,9 @@ internal static class BillingEndpoints
             if (!await db.Customers.AnyAsync(x => x.Id == request.CustomerId && x.ArchivedAt == null, ct)) errors["customerId"] = ["Cliente não encontrado."];
             if (errors.Count != 0) return Results.ValidationProblem(errors);
 
-            var charge = new Charge
-            {
-                CustomerId = request.CustomerId,
-                Description = request.Description.Trim(),
-                Amount = roundedAmount,
-                DueDate = request.FirstDueDate
-            };
-            db.Charges.Add(charge);
-            var installments = InstallmentSchedule.Create(charge.Id, charge.Amount, request.Installments, request.FirstDueDate);
-            db.Installments.AddRange(installments);
-            // Mesmo destinatário do envio manual: contato com opt-in, telefone e sem opt-out, em ordem estável.
-            var (phone, _) = await MessageRecipient.ResolveAsync(db, tenant.TenantId, request.CustomerId, ct);
-            if (phone is not null)
-            {
-                var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == request.CustomerId, ct);
-                if (conversation is null)
-                {
-                    conversation = new Conversation { CustomerId = request.CustomerId, LastMessageAt = DateTimeOffset.UtcNow };
-                    db.Conversations.Add(conversation);
-                }
-                var rules = await db.CollectionRules.Where(x => x.Active).ToListAsync(ct);
-                var timeZoneId = await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
-                var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-                var now = DateTimeOffset.UtcNow;
-                foreach (var installment in installments)
-                {
-                    foreach (var rule in rules)
-                    {
-                        var scheduledAt = CollectionSchedule.ScheduledAt(installment.DueDate, rule.DaysOffset, zone);
-                        if (scheduledAt <= now) continue;
-                        db.Messages.Add(new Message
-                        {
-                            ConversationId = conversation.Id,
-                            ChargeId = charge.Id,
-                            InstallmentId = installment.Id,
-                            CollectionRuleId = rule.Id,
-                            Origin = MessageOrigin.Rule,
-                            MessageTemplateId = rule.MessageTemplateId,
-                            Recipient = phone,
-                            ScheduledAt = scheduledAt
-                        });
-                    }
-                }
-            }
-            AddEvent(db, "billing.charge-created.v1", new { charge.Id, charge.CustomerId, charge.Amount, charge.DueDate });
+            var charge = await ChargeIssuer.StageAsync(db, tenant.TenantId,
+                new ChargeDraft(request.CustomerId, request.Description, roundedAmount, request.FirstDueDate, request.Installments),
+                DateTimeOffset.UtcNow, ct);
             db.Audit(http.User, "charge.created", nameof(Charge), charge.Id);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/charges/{charge.Id}", new { charge.Id });
