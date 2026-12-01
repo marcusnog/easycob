@@ -79,6 +79,21 @@ public sealed class TemplateRendererTests
     }
 
     [Fact]
+    public void Render_ValueWithNewlinesAndSpaces_IsNormalized()
+    {
+        // A Meta rejeita parâmetros de texto com quebra de linha, tab ou mais de 4 espaços seguidos.
+        var values = new Dictionary<string, string>
+        {
+            ["cliente.nome"] = "  Maria\r\nSouza\tLtda      ME \n",
+            ["cobranca.descricao"] = "Mensalidade\n\nnovembro"
+        };
+
+        var result = TemplateRenderer.Render(["cliente.nome", "cobranca.descricao"], values);
+
+        Assert.Equal(["Maria Souza Ltda ME", "Mensalidade novembro"], result);
+    }
+
+    [Fact]
     public void Preview_FillsPlaceholders()
     {
         var result = TemplateRenderer.Preview("Olá {{1}}, valor {{2}}", ["Maria", "R$ 200,00"]);

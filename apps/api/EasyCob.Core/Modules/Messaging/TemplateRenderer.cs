@@ -28,6 +28,9 @@ public static partial class TemplateRenderer
     [GeneratedRegex(@"\{\{(\d+)\}\}")]
     private static partial Regex PlaceholderRegex();
 
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhitespaceRegex();
+
     /// <summary>Retorna a mensagem de erro (pt-BR) ou null quando o mapeamento é válido.</summary>
     public static string? Validate(IReadOnlyList<string> parameters, string? bodyPreview)
     {
@@ -61,8 +64,14 @@ public static partial class TemplateRenderer
         return null;
     }
 
+    /// <summary>
+    /// Valores na ordem do mapeamento. A Meta rejeita parâmetros de texto com quebra de linha, tab ou mais de 4
+    /// espaços seguidos: qualquer sequência de espaços em branco vira um único espaço e as pontas são removidas.
+    /// </summary>
     public static IReadOnlyList<string> Render(IReadOnlyList<string> parameters, IReadOnlyDictionary<string, string> values) =>
-        parameters.Select(p => values.TryGetValue(p, out var value) ? value : string.Empty).ToArray();
+        parameters.Select(p => values.TryGetValue(p, out var value) ? Normalize(value) : string.Empty).ToArray();
+
+    private static string Normalize(string value) => WhitespaceRegex().Replace(value, " ").Trim();
 
     public static string Preview(string bodyPreview, IReadOnlyList<string> rendered) =>
         PlaceholderRegex().Replace(bodyPreview, m =>
