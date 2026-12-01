@@ -196,11 +196,7 @@ public sealed class WhatsAppDispatcherTests
     {
         var fixture = await Fixture.CreateAsync(timeZone: "Invalid/Zone");
         var handler = new RecordingHandler();
-        using var dispatcher = new WhatsAppDispatcher(
-            fixture.Provider.GetRequiredService<IServiceScopeFactory>(),
-            new StubHttpClientFactory(handler),
-            NullLogger<WhatsAppDispatcher>.Instance,
-            "v23.0");
+        using var dispatcher = fixture.Dispatcher(handler);
         var before = DateTimeOffset.UtcNow;
 
         await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None);
@@ -211,6 +207,35 @@ public sealed class WhatsAppDispatcherTests
         Assert.Equal("prepare-error", message.FailureCode);
         Assert.True(message.ScheduledAt > before);
         Assert.Equal(1, message.Attempts);
+        Assert.Null(message.RenderedParameters);
+    }
+
+    [Fact]
+    public async Task Send_CancelledMessage_DoesNotCallMeta()
+    {
+        var fixture = await Fixture.CreateAsync(status: ChargeStatus.Cancelled);
+        var handler = new RecordingHandler();
+
+        using var dispatcher = fixture.Dispatcher(handler);
+        await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None);
+
+        Assert.Equal(0, handler.Calls);
+        await fixture.AssertCancelledAsync("charge-cancelled");
+    }
+
+    [Fact]
+    public async Task Prepare_ChargeFromOtherTenant_FailsContextUnavailable()
+    {
+        var fixture = await Fixture.CreateAsync(chargeInOtherTenant: true);
+        var handler = new RecordingHandler();
+
+        using var dispatcher = fixture.Dispatcher(handler);
+        await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None);
+
+        Assert.Equal(0, handler.Calls);
+        var message = await fixture.LoadMessageAsync();
+        Assert.Equal(MessageStatus.Failed, message.Status);
+        Assert.Equal("context-unavailable", message.FailureCode);
         Assert.Null(message.RenderedParameters);
     }
 
@@ -267,7 +292,11 @@ public sealed class WhatsAppDispatcherTests
 
     private sealed class Fixture(ServiceProvider provider, Guid tenantId, Guid messageId, Guid contactId)
     {
-        public ServiceProvider Provider => provider;
+        public WhatsAppDispatcher Dispatcher(HttpMessageHandler handler) => new(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            new StubHttpClientFactory(handler),
+            NullLogger<WhatsAppDispatcher>.Instance,
+            "v23.0");
 
         public static async Task<Fixture> CreateAsync(
             List<string>? parameters = null,
@@ -278,7 +307,8 @@ public sealed class WhatsAppDispatcherTests
             bool withCharge = true,
             string recipient = Phone,
             string timeZone = "America/Sao_Paulo",
-            DateTimeOffset? previousSentAt = null)
+            DateTimeOffset? previousSentAt = null,
+            bool chargeInOtherTenant = false)
         {
             var services = new ServiceCollection();
             var database = Guid.NewGuid().ToString();
@@ -329,6 +359,23 @@ public sealed class WhatsAppDispatcherTests
                 Status = MessageStatus.Sending,
                 Attempts = 1
             };
+            if (chargeInOtherTenant)
+            {
+                // Cobrança de outro tenant: a mensagem aponta para um Id que não existe no tenant dela.
+                using var otherScope = provider.CreateScope();
+                var other = new Tenant { Name = "Outro tenant", TimeZone = timeZone };
+                otherScope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = other.Id;
+                var otherDb = otherScope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+                otherDb.Tenants.Add(other);
+                var otherCustomer = new Customer { Name = "Outro cliente" };
+                otherDb.Customers.Add(otherCustomer);
+                otherDb.Contacts.Add(new Contact { CustomerId = otherCustomer.Id, Phone = Phone, WhatsAppOptIn = true });
+                var otherCharge = new Charge { CustomerId = otherCustomer.Id, Description = "Outra", Amount = 600m, DueDate = charge.DueDate };
+                otherDb.Charges.Add(otherCharge);
+                await otherDb.SaveChangesAsync();
+                message.ChargeId = otherCharge.Id;
+                message.InstallmentId = null;
+            }
             db.Messages.Add(message);
             if (previousSentAt is { } sentAt)
             {

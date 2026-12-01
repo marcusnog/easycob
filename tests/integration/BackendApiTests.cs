@@ -308,11 +308,48 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Single(messages);
     }
 
-    private async Task<(Guid CustomerId, Guid RuleId)> SeedCustomerWithRuleAsync()
+    [Fact]
+    public async Task ChargeCreate_TenantTimeZone_SchedulesNineLocal()
     {
-        using var scope = factory.Services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = EasyCobApiFactory.FirstTenant;
+        // Tenant próprio: o fuso não depende da ordem dos testes que alteram tenants compartilhados.
+        var tenantId = Guid.NewGuid();
+        using (var scope = ScopeFor(tenantId))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            db.Tenants.Add(new Tenant { Id = tenantId, Name = "Fuso São Paulo", TimeZone = "America/Sao_Paulo" });
+            await db.SaveChangesAsync();
+        }
+        var (customerId, ruleId) = await SeedCustomerWithRuleAsync(tenantId);
+        var due = new DateOnly(DateTime.UtcNow.Year + 1, 1, 10);
+
+        var chargeId = await CreateChargeAsync(customerId, due, 3, tenantId);
+
+        var messages = await MessagesForAsync(chargeId, ruleId, tenantId);
+        Assert.Equal(3, messages.Count);
+        Guid firstInstallmentId;
+        using (var scope = ScopeFor(tenantId))
+        {
+            firstInstallmentId = await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().Installments
+                .Where(x => x.ChargeId == chargeId && x.Number == 1).Select(x => x.Id).SingleAsync();
+        }
+        var first = Assert.Single(messages, x => x.InstallmentId == firstInstallmentId);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+        Assert.Equal(EasyCob.Core.Modules.Messaging.CollectionSchedule.ScheduledAt(due, -3, zone), first.ScheduledAt);
+        Assert.Equal(new DateTimeOffset(due.Year, 1, 7, 12, 0, 0, TimeSpan.Zero), first.ScheduledAt);
+    }
+
+    private static async Task EnsureTimeZoneAsync(EasyCobDbContext db, Guid tenantId, string timeZone)
+    {
+        var tenant = await db.Tenants.SingleAsync(x => x.Id == tenantId);
+        tenant.TimeZone = timeZone;
+    }
+
+    private async Task<(Guid CustomerId, Guid RuleId)> SeedCustomerWithRuleAsync(Guid? tenantId = null)
+    {
+        using var scope = ScopeFor(tenantId ?? EasyCobApiFactory.FirstTenant);
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        // Os testes da régua dependem do fuso: fixa explicitamente em vez de herdar o estado compartilhado.
+        await EnsureTimeZoneAsync(db, tenantId ?? EasyCobApiFactory.FirstTenant, "America/Sao_Paulo");
         var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Régua" };
         db.Customers.Add(customer);
         db.Contacts.Add(new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511999990000", WhatsAppOptIn = true });
@@ -324,10 +361,10 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         return (customer.Id, rule.Id);
     }
 
-    private async Task<Guid> CreateChargeAsync(Guid customerId, DateOnly firstDueDate, int installments)
+    private async Task<Guid> CreateChargeAsync(Guid customerId, DateOnly firstDueDate, int installments, Guid? tenantId = null)
     {
         var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", (tenantId ?? EasyCobApiFactory.FirstTenant).ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
         var response = await client.PostAsJsonAsync("/charges", new
         {
@@ -341,10 +378,9 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         return (await response.Content.ReadFromJsonAsync<IdResponse>())!.Id;
     }
 
-    private async Task<List<EasyCob.Core.Modules.Messaging.Message>> MessagesForAsync(Guid chargeId, Guid ruleId)
+    private async Task<List<EasyCob.Core.Modules.Messaging.Message>> MessagesForAsync(Guid chargeId, Guid ruleId, Guid? tenantId = null)
     {
-        using var scope = factory.Services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = EasyCobApiFactory.FirstTenant;
+        using var scope = ScopeFor(tenantId ?? EasyCobApiFactory.FirstTenant);
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
         return await db.Messages.Where(x => x.ChargeId == chargeId && x.CollectionRuleId == ruleId).ToListAsync();
     }
@@ -625,6 +661,23 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task BulkMessage_ChargeFromOtherTenant_IsInvalid()
+    {
+        var own = await SeedManualAsync(overdue: true);
+        var foreign = await SeedManualAsync(overdue: true, tenantId: EasyCobApiFactory.SecondTenant);
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = own.TemplateId, chargeIds = new[] { foreign.ChargeId } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = Assert.Single((await response.Content.ReadFromJsonAsync<List<BulkItem>>())!);
+        Assert.Equal("invalid", item.Result);
+        Assert.Null(item.MessageId);
+        using var scope = ScopeFor(EasyCobApiFactory.SecondTenant);
+        Assert.False(await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().Messages.AnyAsync(x => x.ChargeId == foreign.ChargeId));
+    }
+
+    [Fact]
     public async Task BulkMessage_MoreThan200_IsBadRequest()
     {
         var seed = await SeedManualAsync(overdue: true);
@@ -720,9 +773,10 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     private async Task<(Guid ChargeId, Guid TemplateId, Guid[] Installments)> SeedManualAsync(
-        bool optIn = true, string? bodyPreview = null, bool optedOut = false, bool legacy = false, bool firstPaid = false, bool overdue = false)
+        bool optIn = true, string? bodyPreview = null, bool optedOut = false, bool legacy = false, bool firstPaid = false, bool overdue = false,
+        Guid? tenantId = null)
     {
-        using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
+        using var scope = ScopeFor(tenantId ?? EasyCobApiFactory.FirstTenant);
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
         var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Cliente Manual" };
         db.Customers.Add(customer);
