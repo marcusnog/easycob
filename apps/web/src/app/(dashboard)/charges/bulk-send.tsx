@@ -11,13 +11,14 @@ export type OverdueCharge = { id: string; description: string; customer: string 
 const resultLabel = { scheduled: "Agendada", skipped: "Ignorada", invalid: "Inválida" } as const;
 const resultPill = { scheduled: "ok", skipped: "warn", invalid: "bad" } as const;
 
-export default function BulkSend({ charges, templates }: { charges: OverdueCharge[]; templates: TemplateOption[] }) {
+export default function BulkSend({ charges, templates, truncated }: { charges: OverdueCharge[]; templates: TemplateOption[]; truncated: boolean }) {
   const [state, action, pending] = useActionState(sendBulk, null);
   const byId = new Map(charges.map(charge => [charge.id, charge]));
 
   return (
     <section className="card form" aria-labelledby="bulk-title" style={{ marginBottom: "1.5rem" }}>
       <h2 id="bulk-title">Cobranças em atraso</h2>
+      {truncated && <p className="muted">Mostrando as {charges.length} primeiras cobranças em atraso. Envie este lote e atualize a página para ver as demais.</p>}
       {charges.length === 0 ? <p className="muted">Nenhuma cobrança em atraso no momento.</p> : templates.length === 0 ? <p className="muted">Cadastre um template em Mensagens para enviar cobranças em lote.</p> : (
         <form className="form" action={action}>
           <fieldset disabled={pending}>

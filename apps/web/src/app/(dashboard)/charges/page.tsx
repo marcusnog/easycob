@@ -37,7 +37,13 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
   const role = await api<{ role: string }>("/tenant/me").then(me => me.role, () => null);
   const canSend = role === null || sendRoles.includes(role);
   const canBulk = role === null || bulkRoles.includes(role);
-  const overdueCharges = charges.filter(charge => charge.status === 1);
+  // A lista geral traz só as 50 primeiras por vencimento; o lote busca as em atraso separadamente.
+  let overdueCharges: Charge[] = [];
+  let overdueFailed = false;
+  if (canBulk) {
+    try { overdueCharges = await api<Charge[]>("/charges?status=1"); } catch { overdueFailed = true; }
+  }
+  const overdueTruncated = overdueCharges.length >= 50;
   const sendable = !!selected && selected.status !== 3 && selected.status !== 4;
   let templates: TemplateOption[] = [];
   if (canSend && (sendable || (canBulk && overdueCharges.length > 0))) {
@@ -77,7 +83,8 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
           {selected.payments.map(payment => <li key={payment.id}><time dateTime={payment.paidAt}>{new Date(payment.paidAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} (Brasília)</time><strong>{money(payment.amount)}</strong></li>)}
         </ul>}
       </section>}
-      {canBulk && !failed && <BulkSend charges={overdueCharges.map(charge => ({ id: charge.id, description: charge.description, customer: byId.get(charge.customerId) ?? "—" }))} templates={templates} />}
+      {canBulk && overdueFailed && <p className="error" role="alert">Não foi possível carregar as cobranças em atraso.</p>}
+      {canBulk && !failed && !overdueFailed && <BulkSend truncated={overdueTruncated} charges={overdueCharges.map(charge => ({ id: charge.id, description: charge.description, customer: byId.get(charge.customerId) ?? "—" }))} templates={templates} />}
       <div className="grid split">
         <form className="card form" action={createCharge}>
           <h2>Nova cobrança</h2>
