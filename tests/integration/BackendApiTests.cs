@@ -299,6 +299,23 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task TenantMe_GroupPromotedToOwner_ReturnsOwnerRoleAsText()
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.SecondTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Subject", "responsavel");
+        client.DefaultRequestHeaders.Add("X-Role", "Viewer");
+        Assert.Equal("Viewer", (await client.GetFromJsonAsync<MeResponse>("/tenant/me"))!.Role);
+
+        client.DefaultRequestHeaders.Remove("X-Role");
+        client.DefaultRequestHeaders.Add("X-Role", "Owner");
+
+        Assert.Equal("Owner", (await client.GetFromJsonAsync<MeResponse>("/tenant/me"))!.Role);
+        var users = await client.GetFromJsonAsync<List<MeResponse>>("/tenant/users");
+        Assert.Contains(users!, x => x.Role == "Owner");
+    }
+
+    [Fact]
     public async Task OpenApi_AnonymousRequest_ReturnsContract()
     {
         var response = await factory.CreateClient().GetAsync("/swagger/v1/swagger.json");
@@ -338,6 +355,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     private sealed record ChargeStatusResponse(int Status, PaymentResponse[] Payments);
     private sealed record PaymentResponse(decimal Amount, DateTimeOffset PaidAt);
     private sealed record InstallmentResponse(decimal Amount);
+    private sealed record MeResponse(Guid Id, string Email, string Role);
     private sealed record TenantResponse(Guid Id, string Name, string TimeZone, string Currency, string? WhatsAppPhoneNumberId);
 }
 
@@ -385,7 +403,7 @@ public sealed class TestAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions>
         var role = Request.Headers["X-Role"].ToString();
         if (string.IsNullOrWhiteSpace(tenant)) return Task.FromResult(AuthenticateResult.NoResult());
         var identity = new ClaimsIdentity([
-            new Claim("sub", $"test-{tenant}-{role}"),
+            new Claim("sub", Request.Headers.TryGetValue("X-Subject", out var subject) ? subject.ToString() : $"test-{tenant}-{role}"),
             new Claim("email", "test@example.com"),
             new Claim("tenant_id", tenant),
             new Claim("cognito:groups", role)
