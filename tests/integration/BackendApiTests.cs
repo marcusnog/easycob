@@ -536,6 +536,93 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Null(preview.IneligibleReason);
     }
 
+    public sealed record BulkItem(Guid ChargeId, string Result, string? Reason, Guid? MessageId);
+
+    [Fact]
+    public async Task BulkMessage_MixedCharges_ReportsPerCharge()
+    {
+        var a = await SeedManualAsync(overdue: true);
+        var b = await SeedManualAsync(overdue: true);
+        var c = await SeedManualAsync(overdue: true);
+        var noOptIn = await SeedManualAsync(optIn: false, overdue: true);
+        var before = DateTimeOffset.UtcNow;
+
+        var response = await ClientAs("Finance").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = a.TemplateId, chargeIds = new[] { a.ChargeId, noOptIn.ChargeId, b.ChargeId, c.ChargeId, a.ChargeId } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var items = (await response.Content.ReadFromJsonAsync<List<BulkItem>>())!;
+        Assert.Equal(4, items.Count);
+        var skipped = Assert.Single(items, x => x.Result == "skipped");
+        Assert.Equal(noOptIn.ChargeId, skipped.ChargeId);
+        Assert.Equal("no-opt-in", skipped.Reason);
+        var scheduled = items.Where(x => x.Result == "scheduled").ToList();
+        Assert.Equal(3, scheduled.Count);
+        using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        var ids = scheduled.Select(x => x.MessageId!.Value).ToList();
+        var messages = await db.Messages.Where(x => ids.Contains(x.Id)).OrderBy(x => x.ScheduledAt).ToListAsync();
+        Assert.Equal(3, messages.Count);
+        Assert.All(messages, m => Assert.Equal(EasyCob.Core.Modules.Messaging.MessageOrigin.Bulk, m.Origin));
+        Assert.True(messages[0].ScheduledAt >= before.AddSeconds(-1));
+        Assert.True(messages[1].ScheduledAt - messages[0].ScheduledAt >= TimeSpan.FromSeconds(2));
+        Assert.True(messages[2].ScheduledAt - messages[1].ScheduledAt >= TimeSpan.FromSeconds(2));
+        Assert.Equal(1, await db.AuditEvents.CountAsync(x => x.Action == "message.bulk-sent" && x.EntityId == a.TemplateId.ToString()));
+    }
+
+    [Fact]
+    public async Task BulkMessage_NonOverdueCharge_IsInvalid()
+    {
+        var open = await SeedManualAsync();
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = open.TemplateId, chargeIds = new[] { open.ChargeId, Guid.NewGuid() } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var items = (await response.Content.ReadFromJsonAsync<List<BulkItem>>())!;
+        Assert.Equal(2, items.Count);
+        Assert.All(items, x => Assert.Equal("invalid", x.Result));
+    }
+
+    [Fact]
+    public async Task BulkMessage_MoreThan200_IsBadRequest()
+    {
+        var seed = await SeedManualAsync(overdue: true);
+
+        var response = await ClientAs("Owner").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = seed.TemplateId, chargeIds = Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToArray() });
+        var empty = await ClientAs("Owner").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = seed.TemplateId, chargeIds = Array.Empty<Guid>() });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+    }
+
+    [Fact]
+    public async Task BulkMessage_Collector_IsForbidden()
+    {
+        var seed = await SeedManualAsync(overdue: true);
+
+        var response = await ClientAs("Collector").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = seed.TemplateId, chargeIds = new[] { seed.ChargeId } });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task BulkMessage_Repeated_SkipsAsDuplicate()
+    {
+        var seed = await SeedManualAsync(overdue: true);
+        var body = new { messageTemplateId = seed.TemplateId, chargeIds = new[] { seed.ChargeId } };
+
+        await ClientAs("Admin").PostAsJsonAsync("/messages/bulk", body);
+        var second = await (await ClientAs("Admin").PostAsJsonAsync("/messages/bulk", body)).Content.ReadFromJsonAsync<List<BulkItem>>();
+
+        var item = Assert.Single(second!);
+        Assert.Equal("skipped", item.Result);
+        Assert.Equal("duplicate", item.Reason);
+    }
+
     private HttpClient ClientAs(string role)
     {
         var client = factory.CreateClient();
@@ -552,7 +639,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     private async Task<(Guid ChargeId, Guid TemplateId, Guid[] Installments)> SeedManualAsync(
-        bool optIn = true, string? bodyPreview = null, bool optedOut = false, bool legacy = false, bool firstPaid = false)
+        bool optIn = true, string? bodyPreview = null, bool optedOut = false, bool legacy = false, bool firstPaid = false, bool overdue = false)
     {
         using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
@@ -560,6 +647,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         db.Customers.Add(customer);
         db.Contacts.Add(new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511988880000", WhatsAppOptIn = optIn, OptOutAt = optedOut ? DateTimeOffset.UtcNow : null });
         var charge = new EasyCob.Core.Modules.Billing.Charge { CustomerId = customer.Id, Description = "Manual", Amount = 300m, DueDate = new DateOnly(2027, 1, 10) };
+        if (overdue) charge.Status = EasyCob.Core.Modules.Billing.ChargeStatus.Overdue;
         db.Charges.Add(charge);
         var installments = legacy ? [] : EasyCob.Core.Modules.Billing.InstallmentSchedule.Create(charge.Id, charge.Amount, 3, charge.DueDate);
         db.Installments.AddRange(installments);

@@ -1,5 +1,6 @@
 using EasyCob.Core.Composition;
 using EasyCob.Core.Data;
+using EasyCob.Core.Modules.Billing;
 using EasyCob.Core.Modules.Messaging;
 using EasyCob.Core.Tenancy;
 using Microsoft.EntityFrameworkCore;
@@ -102,38 +103,58 @@ internal static class MessagingEndpoints
             var reason = context.IneligibleReason ?? prepared.RecipientReason;
             if (reason is not null || prepared.Phone is null) return Results.UnprocessableEntity(new { reason });
 
-            // MSG-023: bloqueia duplicidade para a mesma parcela e template.
-            await MessageSendLock.AcquireForInstallmentAsync(db, tenant.TenantId, request.ChargeId, context.InstallmentId, request.MessageTemplateId, ct);
-            var recentSince = DateTimeOffset.UtcNow.AddHours(-24);
-            var duplicate = await db.Messages.AnyAsync(x =>
-                x.ChargeId == request.ChargeId && x.InstallmentId == context.InstallmentId && x.MessageTemplateId == request.MessageTemplateId
-                && (x.Status == MessageStatus.Pending || x.Status == MessageStatus.Sending
-                    || ((x.Status == MessageStatus.Sent || x.Status == MessageStatus.Delivered || x.Status == MessageStatus.Read)
-                        && (x.SentAt ?? x.CreatedAt) >= recentSince)), ct);
-            if (duplicate) return Results.Conflict(new { error = "Já existe mensagem para esta parcela e template." });
-
-            var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == context.CustomerId, ct);
-            if (conversation is null)
-            {
-                conversation = new Conversation { CustomerId = context.CustomerId, LastMessageAt = DateTimeOffset.UtcNow };
-                db.Conversations.Add(conversation);
-            }
-            var message = new Message
-            {
-                ConversationId = conversation.Id,
-                ChargeId = request.ChargeId,
-                InstallmentId = context.InstallmentId,
-                MessageTemplateId = request.MessageTemplateId,
-                Recipient = prepared.Phone,
-                Origin = MessageOrigin.Manual,
-                ScheduledAt = DateTimeOffset.UtcNow,
-                IdempotencyKey = key.Length == 0 ? null : key
-            };
-            db.Messages.Add(message);
+            var message = await TryScheduleAsync(db, tenant.TenantId, request.ChargeId, context, request.MessageTemplateId, prepared.Phone,
+                MessageOrigin.Manual, DateTimeOffset.UtcNow, key.Length == 0 ? null : key, ct);
+            if (message is null) return Results.Conflict(new { error = "Já existe mensagem para esta parcela e template." });
             db.Audit(http.User, "message.manual-sent", nameof(Message), message.Id);
             await db.SaveChangesAsync(ct);
             return Results.Accepted($"/messages/{message.Id}", new { id = message.Id });
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
+        messages.MapPost("/bulk", async (BulkMessageRequest request, HttpContext http, TenantContext tenant, EasyCobDbContext db, IConfiguration config, CancellationToken ct) =>
+        {
+            var chargeIds = (request.ChargeIds ?? []).Distinct().Order().ToList();
+            if (chargeIds.Count is 0 or > 200) return Invalid("chargeIds", "Informe de 1 a 200 cobranças.");
+            if (!await db.MessageTemplates.AnyAsync(x => x.Id == request.MessageTemplateId, ct)) return Results.NotFound();
+
+            var spacing = TimeSpan.FromSeconds(Math.Max(0, config.GetValue("Messaging:BulkSpacingSeconds", 2)));
+            var today = await TenantTodayAsync(tenant, db, ct);
+            var overdue = (await db.Charges.Where(x => chargeIds.Contains(x.Id) && x.Status == ChargeStatus.Overdue).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            var start = DateTimeOffset.UtcNow;
+            var scheduledCount = 0;
+            var results = new List<BulkItemResult>();
+            foreach (var chargeId in chargeIds)
+            {
+                var context = overdue.Contains(chargeId)
+                    ? await ChargeMessageContext.LoadAsync(db, tenant.TenantId, chargeId, null, today, ct)
+                    : null;
+                if (context is null)
+                {
+                    results.Add(new(chargeId, "invalid", null, null));
+                    continue;
+                }
+                var (phone, recipientReason) = await MessageRecipient.ResolveAsync(db, tenant.TenantId, context.CustomerId, ct);
+                var reason = context.IneligibleReason ?? recipientReason;
+                if (reason is not null || phone is null)
+                {
+                    results.Add(new(chargeId, "skipped", reason, null));
+                    continue;
+                }
+                var message = await TryScheduleAsync(db, tenant.TenantId, chargeId, context, request.MessageTemplateId, phone,
+                    MessageOrigin.Bulk, start + scheduledCount * spacing, null, ct);
+                if (message is null)
+                {
+                    results.Add(new(chargeId, "skipped", "duplicate", null));
+                    continue;
+                }
+                scheduledCount++;
+                // Persiste a cada item para que a conversa recém-criada seja reaproveitada por cobranças do mesmo cliente.
+                await db.SaveChangesAsync(ct);
+                results.Add(new(chargeId, "scheduled", null, message.Id));
+            }
+            db.Audit(http.User, "message.bulk-sent", nameof(MessageTemplate), request.MessageTemplateId);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(results);
+        }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance"));
         messages.MapPost("/{id:guid}/retry", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             var message = await db.Messages.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -172,8 +193,7 @@ internal static class MessagingEndpoints
         if (!await db.Charges.AnyAsync(x => x.Id == request.ChargeId, ct)) return new(Results.NotFound(), null, null, null, null);
         var template = await db.MessageTemplates.SingleOrDefaultAsync(x => x.Id == request.MessageTemplateId, ct);
         if (template is null) return new(Results.NotFound(), null, null, null, null);
-        var timeZoneId = await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(timeZoneId)).DateTime);
+        var today = await TenantTodayAsync(tenant, db, ct);
         var context = await ChargeMessageContext.LoadAsync(db, tenant.TenantId, request.ChargeId, request.InstallmentId, today, ct);
         if (context is null)
             return request.InstallmentId is null
@@ -183,11 +203,57 @@ internal static class MessagingEndpoints
         return new(null, template, context, phone, recipientReason);
     }
 
+    private static async Task<DateOnly> TenantTodayAsync(TenantContext tenant, EasyCobDbContext db, CancellationToken ct)
+    {
+        var timeZoneId = await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
+        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(timeZoneId)).DateTime);
+    }
+
+    /// <summary>
+    /// Agenda a mensagem (sem salvar). MSG-023: sob o lock da parcela, retorna null se já há mensagem pendente
+    /// ou enviada nas últimas 24h para a mesma parcela e template.
+    /// </summary>
+    private static async Task<Message?> TryScheduleAsync(
+        EasyCobDbContext db, Guid tenantId, Guid chargeId, ChargeMessageContext context, Guid templateId, string phone,
+        MessageOrigin origin, DateTimeOffset scheduledAt, string? idempotencyKey, CancellationToken ct)
+    {
+        await MessageSendLock.AcquireForInstallmentAsync(db, tenantId, chargeId, context.InstallmentId, templateId, ct);
+        var recentSince = DateTimeOffset.UtcNow.AddHours(-24);
+        var duplicate = await db.Messages.AnyAsync(x =>
+            x.ChargeId == chargeId && x.InstallmentId == context.InstallmentId && x.MessageTemplateId == templateId
+            && (x.Status == MessageStatus.Pending || x.Status == MessageStatus.Sending
+                || ((x.Status == MessageStatus.Sent || x.Status == MessageStatus.Delivered || x.Status == MessageStatus.Read)
+                    && (x.SentAt ?? x.CreatedAt) >= recentSince)), ct);
+        if (duplicate) return null;
+
+        var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == context.CustomerId, ct);
+        if (conversation is null)
+        {
+            conversation = new Conversation { CustomerId = context.CustomerId, LastMessageAt = DateTimeOffset.UtcNow };
+            db.Conversations.Add(conversation);
+        }
+        var message = new Message
+        {
+            ConversationId = conversation.Id,
+            ChargeId = chargeId,
+            InstallmentId = context.InstallmentId,
+            MessageTemplateId = templateId,
+            Recipient = phone,
+            Origin = origin,
+            ScheduledAt = scheduledAt,
+            IdempotencyKey = idempotencyKey
+        };
+        db.Messages.Add(message);
+        return message;
+    }
+
     private static IResult Invalid(string key, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [key] = [message] });
 }
 
 internal sealed record TemplateRequest(string Name, string MetaTemplateId, string Language, List<string>? Parameters, string? BodyPreview);
 internal sealed record RuleRequest(string Name, Guid MessageTemplateId, int DaysOffset);
 internal sealed record ManualMessageRequest(Guid ChargeId, Guid MessageTemplateId, Guid? InstallmentId);
+internal sealed record BulkMessageRequest(Guid MessageTemplateId, List<Guid>? ChargeIds);
+internal sealed record BulkItemResult(Guid ChargeId, string Result, string? Reason, Guid? MessageId);
 internal sealed record ActiveRequest(bool Active);
 internal sealed record ResolveMessageRequest(bool Sent, string? ExternalId);
