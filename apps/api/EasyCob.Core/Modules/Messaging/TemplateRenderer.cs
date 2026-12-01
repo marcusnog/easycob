@@ -1,0 +1,77 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace EasyCob.Core.Modules.Messaging;
+
+/// <summary>Catálogo fixo de campos que um template pode mapear para variáveis {{n}}.</summary>
+public static class TemplateFields
+{
+    public static IReadOnlyList<string> All { get; } =
+    [
+        "cliente.nome",
+        "empresa.nome",
+        "cobranca.descricao",
+        "cobranca.saldo",
+        "parcela.numero",
+        "parcela.valor",
+        "parcela.vencimento",
+        "parcela.dias_atraso"
+    ];
+}
+
+public static partial class TemplateRenderer
+{
+    public const int MaxFields = 10;
+
+    private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
+
+    [GeneratedRegex(@"\{\{(\d+)\}\}")]
+    private static partial Regex PlaceholderRegex();
+
+    /// <summary>Retorna a mensagem de erro (pt-BR) ou null quando o mapeamento é válido.</summary>
+    public static string? Validate(IReadOnlyList<string> parameters, string? bodyPreview)
+    {
+        if (parameters.Count > MaxFields)
+            return $"Um template aceita no máximo {MaxFields} campos.";
+
+        var unknown = parameters.FirstOrDefault(p => !TemplateFields.All.Contains(p));
+        if (unknown is not null)
+            return $"Campo desconhecido: {unknown}.";
+
+        if (string.IsNullOrWhiteSpace(bodyPreview)) return null;
+
+        var expected = PlaceholderRegex().Matches(bodyPreview)
+            .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
+            .DefaultIfEmpty(0)
+            .Max();
+        return expected == parameters.Count
+            ? null
+            : $"O texto de exemplo tem {expected} variável(is), mas foram mapeados {parameters.Count} campo(s).";
+    }
+
+    public static IReadOnlyList<string> Render(IReadOnlyList<string> parameters, IReadOnlyDictionary<string, string> values) =>
+        parameters.Select(p => values.TryGetValue(p, out var value) ? value : string.Empty).ToArray();
+
+    public static string Preview(string bodyPreview, IReadOnlyList<string> rendered) =>
+        PlaceholderRegex().Replace(bodyPreview, m =>
+        {
+            var index = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            return index >= 1 && index <= rendered.Count ? rendered[index - 1] : m.Value;
+        });
+
+    public static string Money(decimal value, string currency)
+    {
+        var code = (currency ?? string.Empty).Trim().ToUpperInvariant();
+        var symbol = code switch
+        {
+            "BRL" => "R$",
+            "USD" => "US$",
+            "EUR" => "€",
+            _ => code
+        };
+        var number = value.ToString("N2", PtBr);
+        return symbol.Length == 0 ? number : $"{symbol} {number}";
+    }
+
+    public static string Date(DateOnly value) => value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+}
