@@ -338,6 +338,38 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Equal(new DateTimeOffset(due.Year, 1, 7, 12, 0, 0, TimeSpan.Zero), first.ScheduledAt);
     }
 
+    [Fact]
+    public async Task ChargeCreate_ContactWithOptOut_SchedulesToEligibleRecipient()
+    {
+        // Contato inconsistente (opt-in marcado e opt-out registrado) ordenado antes do elegível:
+        // a régua deve escolher o mesmo destinatário do envio manual (MessageRecipient).
+        Guid customerId, ruleId;
+        using (var scope = ScopeFor(EasyCobApiFactory.FirstTenant))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            await EnsureTimeZoneAsync(db, EasyCobApiFactory.FirstTenant, "America/Sao_Paulo");
+            var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Destinatário" };
+            db.Customers.Add(customer);
+            var revoked = new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511900000001", WhatsAppOptIn = true, OptOutAt = DateTimeOffset.UtcNow.AddDays(-1) };
+            var eligible = new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511900000002", WhatsAppOptIn = true };
+            // Mesma ordem de MessageRecipient (por Id): o contato revogado vem primeiro.
+            if (revoked.Id.CompareTo(eligible.Id) > 0) (revoked.Id, eligible.Id) = (eligible.Id, revoked.Id);
+            db.Contacts.AddRange(revoked, eligible);
+            var template = new EasyCob.Core.Modules.Messaging.MessageTemplate { Name = "lembrete", MetaTemplateId = "lembrete", Language = "pt_BR" };
+            db.MessageTemplates.Add(template);
+            var rule = new EasyCob.Core.Modules.Messaging.CollectionRule { Name = "D-3", MessageTemplateId = template.Id, DaysOffset = -3 };
+            db.CollectionRules.Add(rule);
+            await db.SaveChangesAsync();
+            (customerId, ruleId) = (customer.Id, rule.Id);
+        }
+
+        var chargeId = await CreateChargeAsync(customerId, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30), 2);
+
+        var messages = await MessagesForAsync(chargeId, ruleId);
+        Assert.Equal(2, messages.Count);
+        Assert.All(messages, x => Assert.Equal("5511900000002", x.Recipient));
+    }
+
     private static async Task EnsureTimeZoneAsync(EasyCobDbContext db, Guid tenantId, string timeZone)
     {
         var tenant = await db.Tenants.SingleAsync(x => x.Id == tenantId);

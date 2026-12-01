@@ -1,4 +1,5 @@
 using System.Text.Json;
+using EasyCob.Core.Composition;
 using EasyCob.Core.Data;
 using EasyCob.Core.Modules.Audit;
 using EasyCob.Core.Modules.Billing;
@@ -56,8 +57,9 @@ internal static class BillingEndpoints
             db.Charges.Add(charge);
             var installments = InstallmentSchedule.Create(charge.Id, charge.Amount, request.Installments, request.FirstDueDate);
             db.Installments.AddRange(installments);
-            var contact = await db.Contacts.FirstOrDefaultAsync(x => x.CustomerId == request.CustomerId && x.WhatsAppOptIn && x.Phone != null, ct);
-            if (contact is not null)
+            // Mesmo destinatário do envio manual: contato com opt-in, telefone e sem opt-out, em ordem estável.
+            var (phone, _) = await MessageRecipient.ResolveAsync(db, tenant.TenantId, request.CustomerId, ct);
+            if (phone is not null)
             {
                 var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == request.CustomerId, ct);
                 if (conversation is null)
@@ -83,7 +85,7 @@ internal static class BillingEndpoints
                             CollectionRuleId = rule.Id,
                             Origin = MessageOrigin.Rule,
                             MessageTemplateId = rule.MessageTemplateId,
-                            Recipient = contact.Phone!,
+                            Recipient = phone,
                             ScheduledAt = scheduledAt
                         });
                     }
