@@ -210,6 +210,13 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 - Frontend `vps3` publicado em homologação. Com o Keycloak da VPS, a conta de teste acessou o painel após login PKCE e recuperou a sessão duas vezes após a remoção do cookie de acesso. O logout encerrou a sessão no provedor e o painel voltou a exigir login.
 - O envio de WhatsApp depende da integração Meta. Teste de restauração externa, carga e aceite do piloto continuam pendentes.
 
+### Acompanhamento — 01/12/2026
+
+- Entrega (cobrança por WhatsApp com templates personalizados, [especificação](docs/specs/cobranca-whatsapp-templates.md)), validada por testes automatizados: campos de template e texto de referência com validação (MSG-012..014); agenda por parcela às 09:00 no fuso do tenant, descartando horários já passados (MSG-016..018); dispatcher que reavalia a elegibilidade antes de chamar a Meta, envia os parâmetros do corpo e devolve à fila as falhas anteriores ao envio, sem deixá-las ambíguas (MSG-015, 019, 020); envio manual com pré-visualização, bloqueio de duplicidade em 24 h e `Idempotency-Key` (MSG-021..025); envio em lote de até 200 cobranças em atraso, com espaçamento (MSG-026, 027); telas WEB-009..012.
+- Verificação: no WSL, arquitetura 2/2 e integração 84/84; `dotnet format` limpo; lint e typecheck do web limpos. O dispatcher passou a ter cobertura de elegibilidade, parâmetros e falha anterior ao envio, o que fecha só em parte o item "Próxima entrega" sobre o adaptador WhatsApp: duplicação e entrega ambígua em respostas da Meta continuam sem cobertura.
+- Pendências reais: (1) ponta a ponta com número de teste da Meta (template aprovado com 3 variáveis, envio manual, Sent → Delivered via webhook) não executado, pois a homologação tem `WhatsApp__Enabled: "false"`; não está validado. (2) Advisory locks do envio manual/em lote concorrente e a nova migration não foram exercitados em PostgreSQL real (os testes usam EF InMemory). (3) Sem verificação manual no navegador das novas telas (320 px e teclado). (4) Preexistente: a FK composta Message→Charge usa `ON DELETE SET NULL`, o que anularia `tenant_id` se uma cobrança com mensagens fosse excluída; hoje nada exclui cobranças.
+- Nota local: o Windows App Control da máquina de desenvolvimento bloqueia a DLL de teste compilada; os testes foram executados no WSL com a imagem do SDK .NET 10.
+
 ## 14. Critérios de aceite do MVP
 
 - Nenhum usuário consegue consultar ou alterar dados de outro tenant, inclusive por ID previsível.

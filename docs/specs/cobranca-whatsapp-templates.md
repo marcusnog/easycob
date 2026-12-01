@@ -1,6 +1,6 @@
 # Cobrança personalizada por WhatsApp com templates
 
-Status: proposta · Data: 2026-11-30 · Módulos: Messaging (principal), Billing, Customers, Tenancy
+Status: implementada (validação ponta a ponta pendente) · Data: 2026-11-30 · Módulos: Messaging (principal), Billing, Customers, Tenancy
 
 Complementa a seção 5 (Mensageria e WhatsApp) de `README.md`. Os requisitos novos continuam a numeração `MSG-012` em diante.
 
