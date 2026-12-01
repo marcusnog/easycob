@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using EasyCob.Core.Composition;
 using EasyCob.Core.Data;
 using EasyCob.Core.Modules.Messaging;
 using Microsoft.EntityFrameworkCore;
@@ -55,7 +56,17 @@ public sealed class WhatsAppDispatcher(
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
         var message = await db.Messages.IgnoreQueryFilters().SingleAsync(x => x.Id == claimed.Id, ct);
-        var template = await db.MessageTemplates.IgnoreQueryFilters().SingleAsync(x => x.Id == message.MessageTemplateId, ct);
+        var parameters = await PrepareAsync(db, message, DateTimeOffset.UtcNow, ct);
+        if (parameters is null)
+        {
+            await db.SaveChangesAsync(ct);
+            // MSG-011: apenas IDs e códigos, nunca telefone ou valores renderizados.
+            logger.LogInformation("Mensagem {MessageId} do tenant {TenantId} não enviada: {Status} ({Reason})",
+                message.Id, message.TenantId, message.Status, message.CancelReason ?? message.FailureCode);
+            return;
+        }
+
+        var template = await db.MessageTemplates.IgnoreQueryFilters().SingleAsync(x => x.TenantId == message.TenantId && x.Id == message.MessageTemplateId, ct);
         var phoneNumberId = await db.Tenants.Where(x => x.Id == message.TenantId).Select(x => x.WhatsAppPhoneNumberId).SingleOrDefaultAsync(ct);
         if (string.IsNullOrWhiteSpace(phoneNumberId))
         {
@@ -67,13 +78,7 @@ public sealed class WhatsAppDispatcher(
 
         var response = await httpClientFactory.CreateClient("whatsapp").PostAsJsonAsync(
             $"{graphVersion}/{phoneNumberId}/messages",
-            new
-            {
-                messaging_product = "whatsapp",
-                to = message.Recipient,
-                type = "template",
-                template = new { name = template.MetaTemplateId, language = new { code = template.Language } }
-            }, ct);
+            WhatsAppPayload.Build(message.Recipient, template, parameters), ct);
         if (response.IsSuccessStatusCode)
         {
             using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(ct));
@@ -89,5 +94,67 @@ public sealed class WhatsAppDispatcher(
             message.ScheduledAt = DateTimeOffset.UtcNow.AddMinutes(Math.Pow(2, message.Attempts));
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Reavalia a elegibilidade (MSG-019) imediatamente antes do envio e renderiza os parâmetros do template
+    /// (MSG-020). Retorna null quando a mensagem não deve ser enviada; nesse caso marca <see cref="MessageStatus.Cancelled"/>
+    /// com <see cref="Message.CancelReason"/> ou <see cref="MessageStatus.Failed"/> com <see cref="Message.FailureCode"/>.
+    /// Não salva: quem chama persiste as alterações.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>?> PrepareAsync(EasyCobDbContext db, Message message, DateTimeOffset now, CancellationToken ct)
+    {
+        var template = await db.MessageTemplates.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(x => x.TenantId == message.TenantId && x.Id == message.MessageTemplateId, ct);
+
+        Guid customerId;
+        IReadOnlyDictionary<string, string> values;
+        if (message.ChargeId is not { } chargeId)
+        {
+            // Mensagem sem cobrança (legado): só é enviável se o template não tiver campos.
+            if (template.Parameters.Count != 0) return Fail(message, "context-unavailable");
+            var conversationCustomerId = await db.Conversations.IgnoreQueryFilters()
+                .Where(x => x.TenantId == message.TenantId && x.Id == message.ConversationId)
+                .Select(x => (Guid?)x.CustomerId)
+                .SingleOrDefaultAsync(ct);
+            if (conversationCustomerId is not { } conversationCustomer) return Fail(message, "context-unavailable");
+            customerId = conversationCustomer;
+            values = new Dictionary<string, string>();
+        }
+        else
+        {
+            var timeZone = await db.Tenants.Where(x => x.Id == message.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById(timeZone)).DateTime);
+            var context = await ChargeMessageContext.LoadAsync(db, message.TenantId, chargeId, message.InstallmentId, today, ct);
+            if (context is null) return Fail(message, "context-unavailable");
+            if (context.IneligibleReason is not null) return Cancel(message, context.IneligibleReason);
+            customerId = context.CustomerId;
+            values = context.Values;
+        }
+
+        // Contato destinatário: opt-out registrado prevalece; sem contato com opt-in não há envio.
+        var contacts = await db.Contacts.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.TenantId == message.TenantId && x.CustomerId == customerId && x.Phone == message.Recipient)
+            .ToListAsync(ct);
+        if (contacts.Any(x => x.OptOutAt is not null)) return Cancel(message, "opt-out");
+        if (!contacts.Any(x => x.WhatsAppOptIn)) return Cancel(message, "no-opt-in");
+
+        var rendered = TemplateRenderer.Render(template.Parameters, values);
+        message.RenderedParameters = [.. rendered];
+        return rendered;
+    }
+
+    private static IReadOnlyList<string>? Cancel(Message message, string reason)
+    {
+        message.Status = MessageStatus.Cancelled;
+        message.CancelReason = reason;
+        return null;
+    }
+
+    private static IReadOnlyList<string>? Fail(Message message, string code)
+    {
+        message.Status = MessageStatus.Failed;
+        message.FailureCode = code;
+        return null;
     }
 }
