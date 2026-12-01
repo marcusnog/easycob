@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { api, civilDate, currentRole, money } from "@/lib/api";
 import { canManageFinance } from "@/lib/roles";
-import { SubscriptionAction } from "./subscription-form";
+import { SubscriptionActions } from "./subscription-form";
 import { subscriptionPill, subscriptionStatuses } from "./labels";
 
 type Subscription = {
@@ -16,15 +16,14 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
   const role = await currentRole();
   const canWrite = canManageFinance(role);
   let subscriptions: Subscription[] = [];
-  let customers: Customer[] = [];
   let failed = false;
-  try {
-    [subscriptions, customers] = await Promise.all([
-      api<Subscription[]>(`/subscriptions${status ? `?status=${status}` : ""}`),
-      api<Customer[]>("/customers"),
-    ]);
-  } catch { failed = true; }
-  const names = new Map(customers.map(customer => [customer.id, customer.name]));
+  try { subscriptions = await api<Subscription[]>(`/subscriptions${status ? `?status=${status}` : ""}`); } catch { failed = true; }
+  // Busca cada cliente da página por id (no máximo 50); arquivado ou inexistente (404) vira "—".
+  const customerIds = [...new Set(subscriptions.map(item => item.customerId))].slice(0, 50);
+  const found = await Promise.all(customerIds.map(async id => {
+    try { return await api<Customer>(`/customers/${id}`); } catch { return null; }
+  }));
+  const names = new Map(found.flatMap(customer => customer ? [[customer.id, customer.name] as const] : []));
 
   return (
     <>
@@ -61,11 +60,7 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
                 <td data-label="Dia">{item.dayOfMonth}</td>
                 <td data-label="Próximo vencimento">{civilDate(item.nextDueDate)}</td>
                 <td data-label="Situação"><span className={`pill ${subscriptionPill[item.status] ?? ""}`}>{subscriptionStatuses[item.status] ?? "Desconhecida"}</span></td>
-                {canWrite && <td data-label="Ações"><div className="actions">
-                  {item.status === 0 && <SubscriptionAction id={item.id} operation="pause" description={item.description} />}
-                  {item.status === 1 && <SubscriptionAction id={item.id} operation="resume" description={item.description} />}
-                  {(item.status === 0 || item.status === 1) && <SubscriptionAction id={item.id} operation="cancel" description={item.description} />}
-                </div></td>}
+                {canWrite && <td data-label="Ações"><SubscriptionActions id={item.id} status={item.status} description={item.description} /></td>}
               </tr>
             ))}</tbody>
           </table>

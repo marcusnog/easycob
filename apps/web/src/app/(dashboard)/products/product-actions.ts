@@ -6,9 +6,10 @@ import { api } from "@/lib/api";
 export type ProductState = { error?: string; ok?: string } | null;
 
 function parsePrice(raw: FormDataEntryValue | null) {
-  const text = String(raw ?? "").trim().replace(",", ".");
-  const value = Number(text);
-  return text && Number.isFinite(value) ? value : null;
+  const text = String(raw ?? "").trim();
+  // Somente dígitos com até 2 casas decimais (ponto ou vírgula); "1.234,56" é recusado com mensagem.
+  if (!/^\d+([.,]\d{1,2})?$/.test(text)) return null;
+  return Number(text.replace(",", "."));
 }
 
 function readProduct(formData: FormData): { error: string } | { body: string } {
@@ -16,7 +17,7 @@ function readProduct(formData: FormData): { error: string } | { body: string } {
   const description = String(formData.get("description") ?? "").trim();
   const unitPrice = parsePrice(formData.get("unitPrice"));
   if (!name) return { error: "Informe o nome do produto." };
-  if (unitPrice === null || unitPrice < 0.01) return { error: "Informe um preço de pelo menos 0,01." };
+  if (unitPrice === null || unitPrice < 0.01) return { error: "Informe o preço só com números, até 2 casas decimais (ex.: 99,90), de pelo menos 0,01." };
   return { body: JSON.stringify({ name, description: description || null, unitPrice }) };
 }
 

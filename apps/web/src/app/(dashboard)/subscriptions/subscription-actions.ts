@@ -12,13 +12,15 @@ function revalidate() {
 
 export async function createSubscription(customerId: string, _previous: SubscriptionState, formData: FormData): Promise<SubscriptionState> {
   const productId = String(formData.get("productId") ?? "");
-  const amountText = String(formData.get("amount") ?? "").trim().replace(",", ".");
-  const amount = Number(amountText);
+  const amountText = String(formData.get("amount") ?? "").trim();
+  // Somente dígitos com até 2 casas decimais (ponto ou vírgula); "1.234,56" é recusado com mensagem.
+  const validAmount = /^\d+([.,]\d{1,2})?$/.test(amountText);
+  const amount = validAmount ? Number(amountText.replace(",", ".")) : NaN;
   const dayOfMonth = Number(formData.get("dayOfMonth"));
   const startDate = String(formData.get("startDate") ?? "");
   const endDate = String(formData.get("endDate") ?? "");
   if (!productId) return { error: "Escolha um produto." };
-  if (!amountText || !Number.isFinite(amount) || amount < 0.01) return { error: "Informe um valor de pelo menos 0,01." };
+  if (!validAmount || amount < 0.01) return { error: "Informe o valor só com números, até 2 casas decimais (ex.: 99,90), de pelo menos 0,01." };
   if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) return { error: "O dia do vencimento deve estar entre 1 e 31." };
   if (!startDate) return { error: "Informe a data de início." };
   try {
@@ -50,15 +52,12 @@ async function transition(id: string, action: "pause" | "resume" | "cancel", don
   return { ok: done };
 }
 
-export async function pauseSubscription(id: string, _previous: SubscriptionState): Promise<SubscriptionState> {
+const messages = { pause: "Assinatura pausada.", resume: "Assinatura retomada.", cancel: "Assinatura cancelada." } as const;
+
+/** A operação vem do botão que enviou o formulário (name="operation"). */
+export async function changeSubscription(id: string, _previous: SubscriptionState, formData: FormData): Promise<SubscriptionState> {
   void _previous;
-  return transition(id, "pause", "Assinatura pausada.");
-}
-export async function resumeSubscription(id: string, _previous: SubscriptionState): Promise<SubscriptionState> {
-  void _previous;
-  return transition(id, "resume", "Assinatura retomada.");
-}
-export async function cancelSubscription(id: string, _previous: SubscriptionState): Promise<SubscriptionState> {
-  void _previous;
-  return transition(id, "cancel", "Assinatura cancelada.");
+  const operation = String(formData.get("operation") ?? "");
+  if (operation !== "pause" && operation !== "resume" && operation !== "cancel") return { error: "Operação inválida." };
+  return transition(id, operation, messages[operation]);
 }

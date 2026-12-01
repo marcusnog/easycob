@@ -2,9 +2,7 @@
 
 import { useActionState, useState } from "react";
 import SubmitButton from "@/components/submit-button";
-import {
-  cancelSubscription, createSubscription, pauseSubscription, resumeSubscription,
-} from "./subscription-actions";
+import { changeSubscription, createSubscription } from "./subscription-actions";
 
 type ProductOption = { id: string; name: string; unitPrice: number };
 
@@ -49,20 +47,22 @@ export default function SubscriptionForm({ customerId, products }: { customerId:
   );
 }
 
-type Operation = "pause" | "resume" | "cancel";
-const operations = {
-  pause: { run: pauseSubscription, label: "Pausar", style: "btn-secondary" },
-  resume: { run: resumeSubscription, label: "Retomar", style: "btn-secondary" },
-  cancel: { run: cancelSubscription, label: "Cancelar", style: "btn-danger" },
-};
-
-export function SubscriptionAction({ id, operation, description }: { id: string; operation: Operation; description: string }) {
-  const { run, label, style } = operations[operation];
-  const [state, action, pending] = useActionState(run.bind(null, id), null);
+/**
+ * Ações da linha. Fica montado para qualquer situação, assim a mensagem de sucesso
+ * continua visível mesmo quando os botões somem (ex.: após cancelar).
+ */
+export function SubscriptionActions({ id, status, description }: { id: string; status: number; description: string }) {
+  const [state, action, pending] = useActionState(changeSubscription.bind(null, id), null);
+  const open = status === 0 || status === 1;
   return (
     <form action={action}>
-      <button className={`btn ${style}`} type="submit" disabled={pending} aria-label={`${label} assinatura ${description}`}>{label}</button>
+      {open && <div className="actions">
+        {status === 0 && <button className="btn btn-secondary" type="submit" name="operation" value="pause" disabled={pending} aria-label={`Pausar assinatura ${description}`}>Pausar</button>}
+        {status === 1 && <button className="btn btn-secondary" type="submit" name="operation" value="resume" disabled={pending} aria-label={`Retomar assinatura ${description}`}>Retomar</button>}
+        <button className="btn btn-danger" type="submit" name="operation" value="cancel" disabled={pending} aria-label={`Cancelar assinatura ${description}`}>Cancelar</button>
+      </div>}
       {state?.error && <p className="error" role="alert">{state.error}</p>}
+      {state?.ok && <p className="success" role="status">{state.ok}</p>}
     </form>
   );
 }

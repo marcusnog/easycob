@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { api, currentRole, money } from "@/lib/api";
-import { canManageFinance } from "@/lib/roles";
+import { canManageFinance, isAdmin } from "@/lib/roles";
 import ProductForm, { ArchiveButton } from "./products-form";
 
 type Product = { id: string; name: string; description?: string | null; unitPrice: number; createdAt: string };
@@ -44,7 +44,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                   <td data-label="Situação"><span className="pill ok">Ativo</span></td>
                   {canWrite && <td data-label="Ações"><div className="actions">
                     <Link className="btn btn-secondary" href={`/products?edit=${product.id}`} aria-label={`Editar ${product.name}`}>Editar</Link>
-                    <ArchiveButton id={product.id} name={product.name} />
+                    {/* A API só aceita Owner/Admin em DELETE /products/{id}. */}
+                    {isAdmin(role) && <ArchiveButton id={product.id} name={product.name} />}
                   </div></td>}
                 </tr>
               ))}</tbody>
