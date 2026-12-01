@@ -191,11 +191,11 @@
 - [ ] **Step 4:** Mesmo filtro → PASS; `dotnet test` → PASS; `dotnet format --verify-no-changes --no-restore` → sem saída.
 - [ ] **Step 5:** `git commit -m "feat(messaging): envio de cobrança em lote"`
 
-### Task 8: Web — templates e lista de mensagens (WEB-009, WEB-012)
+### Task 8: Web — templates e lista de mensagens (WEB-011, WEB-014)
 
 **Files:**
 - Modify: `apps/web/src/app/(dashboard)/messages/config-forms.tsx`, `.../messages/actions.ts`, `.../messages/page.tsx`
-- Modify (API, para WEB-012): `GET /messages` passa a devolver `installmentId`, `templateName`, `templateVersion`, `origin`, `cancelReason`
+- Modify (API, para WEB-014): `GET /messages` passa a devolver `installmentId`, `templateName`, `templateVersion`, `origin`, `cancelReason`
 
 Leia `apps/web/AGENTS.md` e `node_modules/next/dist/docs/` antes de escrever.
 
@@ -205,7 +205,7 @@ Leia `apps/web/AGENTS.md` e `node_modules/next/dist/docs/` antes de escrever.
 - [ ] **Step 4:** Verificação manual em `http://localhost:3001/messages` (cadastro com campos, 320 px, teclado).
 - [ ] **Step 5:** `git commit -m "feat(web): campos de template e detalhes de mensagens"`
 
-### Task 9: Web — enviar cobrança individual e em lote (WEB-010, WEB-011)
+### Task 9: Web — enviar cobrança individual e em lote (WEB-012, WEB-013)
 
 **Files:**
 - Create: `apps/web/src/app/(dashboard)/charges/whatsapp-send.tsx`, `.../charges/bulk-send.tsx`
@@ -220,7 +220,7 @@ Leia `apps/web/AGENTS.md` e `node_modules/next/dist/docs/` antes de escrever.
 ### Task 10: Documentação e validação ponta a ponta
 
 **Files:**
-- Modify: `docs/specs/README.md` (seção 5: referência aos MSG-012…027 e WEB-009…012), `PLANEJAMENTO.md` (acompanhamento: o que foi validado e pendências reais)
+- Modify: `docs/specs/README.md` (seção 5: referência aos MSG-012…027 e WEB-011…012), `PLANEJAMENTO.md` (acompanhamento: o que foi validado e pendências reais)
 
 - [ ] **Step 1:** Atualizar documentos.
 - [ ] **Step 2:** Em ambiente com `WhatsApp__Enabled=true` e número de teste da Meta: cadastrar template aprovado com 3 variáveis, enviar manualmente para um número de teste e confirmar recebimento com os valores e transição Sent → Delivered via webhook. Registrar resultado no `PLANEJAMENTO.md`; se não houver número de teste, registrar como pendência (não marcar como validado).

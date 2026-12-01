@@ -103,7 +103,7 @@ Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, micro
 - **WEB-008** A interface deve funcionar desde 320 px, por teclado, com foco visível, rótulos e mensagens de erro anunciadas.
 - **WEB-009** Em telas estreitas, conteúdo não pode provocar rolagem horizontal da página; tabelas podem ter região própria rolável ou modo cartão.
 - **WEB-010** Dados autenticados não devem ser armazenados em cache público nem persistidos offline.
-- Telas da cobrança por WhatsApp: ver [cobranca-whatsapp-templates.md](cobranca-whatsapp-templates.md), que define seus próprios WEB-009…WEB-012 (numeração local a essa especificação; WEB-009 e WEB-010 acima são requisitos distintos).
+- Telas da cobrança por WhatsApp (WEB-011…WEB-014): ver [cobranca-whatsapp-templates.md](cobranca-whatsapp-templates.md).
 
 ## 9. API e contratos
 

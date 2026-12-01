@@ -93,10 +93,10 @@ Valores monetários usam a moeda do tenant (`Tenant.Currency`) e cultura `pt-BR`
 
 ### Interface
 
-- **WEB-009** Cadastro de template com seleção ordenada de campos e texto de referência opcional.
-- **WEB-010** Na cobrança: ação "Enviar por WhatsApp" com escolha de template/parcela, pré-visualização e confirmação; botão desabilitado com explicação quando o contato não tem opt-in.
-- **WEB-011** Lista de cobranças em atraso com seleção múltipla e "Enviar cobrança em lote", mostrando o resultado por item.
-- **WEB-012** Mensagens mostram cobrança, parcela, template/versão, origem (régua/manual/lote) e motivo de cancelamento.
+- **WEB-011** Cadastro de template com seleção ordenada de campos e texto de referência opcional.
+- **WEB-012** Na cobrança: ação "Enviar por WhatsApp" com escolha de template/parcela, pré-visualização e confirmação; botão desabilitado com explicação quando o contato não tem opt-in.
+- **WEB-013** Lista de cobranças em atraso com seleção múltipla e "Enviar cobrança em lote", mostrando o resultado por item.
+- **WEB-014** Mensagens mostram cobrança, parcela, template/versão, origem (régua/manual/lote) e motivo de cancelamento.
 
 ## 5. Modelo de dados (proposta)
 
