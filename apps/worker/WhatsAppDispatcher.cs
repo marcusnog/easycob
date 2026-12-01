@@ -51,28 +51,43 @@ public sealed class WhatsAppDispatcher(
         return message;
     }
 
-    private async Task Send(Message claimed, CancellationToken ct)
+    public async Task Send(Message claimed, CancellationToken ct)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
-        var message = await db.Messages.IgnoreQueryFilters().SingleAsync(x => x.Id == claimed.Id, ct);
-        var parameters = await PrepareAsync(db, message, DateTimeOffset.UtcNow, ct);
-        if (parameters is null)
+        Message message;
+        MessageTemplate template;
+        IReadOnlyList<string> parameters;
+        string phoneNumberId;
+        try
         {
-            await db.SaveChangesAsync(ct);
-            // MSG-011: apenas IDs e códigos, nunca telefone ou valores renderizados.
-            logger.LogInformation("Mensagem {MessageId} do tenant {TenantId} não enviada: {Status} ({Reason})",
-                message.Id, message.TenantId, message.Status, message.CancelReason ?? message.FailureCode);
-            return;
-        }
+            message = await db.Messages.IgnoreQueryFilters().SingleAsync(x => x.Id == claimed.Id, ct);
+            var prepared = await PrepareAsync(db, message, DateTimeOffset.UtcNow, ct);
+            if (prepared is null)
+            {
+                await db.SaveChangesAsync(ct);
+                // MSG-011: apenas IDs e códigos, nunca telefone ou valores renderizados.
+                logger.LogInformation("Mensagem {MessageId} do tenant {TenantId} não enviada: {Status} ({Reason})",
+                    message.Id, message.TenantId, message.Status, message.CancelReason ?? message.FailureCode);
+                return;
+            }
 
-        var template = await db.MessageTemplates.IgnoreQueryFilters().SingleAsync(x => x.TenantId == message.TenantId && x.Id == message.MessageTemplateId, ct);
-        var phoneNumberId = await db.Tenants.Where(x => x.Id == message.TenantId).Select(x => x.WhatsAppPhoneNumberId).SingleOrDefaultAsync(ct);
-        if (string.IsNullOrWhiteSpace(phoneNumberId))
+            template = await db.MessageTemplates.IgnoreQueryFilters().SingleAsync(x => x.TenantId == message.TenantId && x.Id == message.MessageTemplateId, ct);
+            var configuredPhoneNumberId = await db.Tenants.Where(x => x.Id == message.TenantId).Select(x => x.WhatsAppPhoneNumberId).SingleOrDefaultAsync(ct);
+            if (string.IsNullOrWhiteSpace(configuredPhoneNumberId))
+            {
+                message.Status = MessageStatus.Failed;
+                message.FailureCode = "phone-number-id-not-configured";
+                await db.SaveChangesAsync(ct);
+                return;
+            }
+            parameters = prepared;
+            phoneNumberId = configuredPhoneNumberId;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            message.Status = MessageStatus.Failed;
-            message.FailureCode = "phone-number-id-not-configured";
-            await db.SaveChangesAsync(ct);
+            // A Meta ainda não foi chamada: não é ambíguo, volta para a fila com backoff.
+            await RecordPrepareErrorAsync(claimed.Id, exception, ct);
             return;
         }
 
@@ -94,6 +109,21 @@ public sealed class WhatsAppDispatcher(
             message.ScheduledAt = DateTimeOffset.UtcNow.AddMinutes(Math.Pow(2, message.Attempts));
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    private async Task RecordPrepareErrorAsync(Guid messageId, Exception exception, CancellationToken ct)
+    {
+        // Escopo novo: o contexto anterior pode estar inconsistente e não deve salvar alterações parciais.
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        var message = await db.Messages.IgnoreQueryFilters().SingleAsync(x => x.Id == messageId, ct);
+        message.FailureCode = "prepare-error";
+        message.Status = message.Attempts >= 5 ? MessageStatus.Failed : MessageStatus.Pending;
+        message.ScheduledAt = DateTimeOffset.UtcNow.AddMinutes(Math.Pow(2, message.Attempts));
+        await db.SaveChangesAsync(ct);
+        // MSG-011: apenas IDs e o tipo da exceção (a mensagem da exceção pode conter dados).
+        logger.LogWarning("Falha antes do envio da mensagem {MessageId} do tenant {TenantId} ({ExceptionType}); status {Status}",
+            message.Id, message.TenantId, exception.GetType().Name, message.Status);
     }
 
     /// <summary>

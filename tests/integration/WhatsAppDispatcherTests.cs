@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using EasyCob.Core.Data;
 using EasyCob.Core.Modules.Billing;
@@ -8,6 +9,7 @@ using EasyCob.Core.Tenancy;
 using EasyCob.Worker;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EasyCob.IntegrationTests;
 
@@ -168,6 +170,29 @@ public sealed class WhatsAppDispatcherTests
     }
 
     [Fact]
+    public async Task Send_PrepareThrows_ReturnsToPendingWithPrepareError()
+    {
+        var fixture = await Fixture.CreateAsync(timeZone: "Invalid/Zone");
+        var handler = new RecordingHandler();
+        using var dispatcher = new WhatsAppDispatcher(
+            fixture.Provider.GetRequiredService<IServiceScopeFactory>(),
+            new StubHttpClientFactory(handler),
+            NullLogger<WhatsAppDispatcher>.Instance,
+            "v23.0");
+        var before = DateTimeOffset.UtcNow;
+
+        await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None);
+
+        Assert.Equal(0, handler.Calls);
+        var message = await fixture.LoadMessageAsync();
+        Assert.Equal(MessageStatus.Pending, message.Status);
+        Assert.Equal("prepare-error", message.FailureCode);
+        Assert.True(message.ScheduledAt > before);
+        Assert.Equal(1, message.Attempts);
+        Assert.Null(message.RenderedParameters);
+    }
+
+    [Fact]
     public void Payload_WithParameters_SerializesBodyComponent()
     {
         var template = new MessageTemplate { Name = "cobranca_vencendo", MetaTemplateId = "cobranca_vencendo", Language = "pt_BR" };
@@ -202,8 +227,26 @@ public sealed class WhatsAppDispatcherTests
         Assert.False(templateJson.TryGetProperty("components", out _));
     }
 
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        }
+    }
+
+    private sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false) { BaseAddress = new Uri("https://graph.facebook.com/") };
+    }
+
     private sealed class Fixture(ServiceProvider provider, Guid tenantId, Guid messageId, Guid contactId)
     {
+        public ServiceProvider Provider => provider;
+
         public static async Task<Fixture> CreateAsync(
             List<string>? parameters = null,
             int? installmentNumber = 1,
@@ -211,7 +254,8 @@ public sealed class WhatsAppDispatcherTests
             ChargeStatus status = ChargeStatus.Open,
             bool archived = false,
             bool withCharge = true,
-            string recipient = Phone)
+            string recipient = Phone,
+            string timeZone = "America/Sao_Paulo")
         {
             var services = new ServiceCollection();
             var database = Guid.NewGuid().ToString();
@@ -220,7 +264,7 @@ public sealed class WhatsAppDispatcherTests
             var provider = services.BuildServiceProvider();
 
             using var scope = provider.CreateScope();
-            var tenant = new Tenant { Name = "Padaria Central", TimeZone = "America/Sao_Paulo", Currency = "BRL" };
+            var tenant = new Tenant { Name = "Padaria Central", TimeZone = timeZone, Currency = "BRL", WhatsAppPhoneNumberId = "123" };
             scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenant.Id;
             var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
             db.Tenants.Add(tenant);
