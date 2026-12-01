@@ -220,7 +220,7 @@ Leia `apps/web/AGENTS.md` e `node_modules/next/dist/docs/` antes de escrever.
 ### Task 10: Documentação e validação ponta a ponta
 
 **Files:**
-- Modify: `docs/specs/README.md` (seção 5: referência aos MSG-012…027 e WEB-011…012), `PLANEJAMENTO.md` (acompanhamento: o que foi validado e pendências reais)
+- Modify: `docs/specs/README.md` (seção 5: referência aos MSG-012…027 e WEB-011…WEB-014), `PLANEJAMENTO.md` (acompanhamento: o que foi validado e pendências reais)
 
 - [ ] **Step 1:** Atualizar documentos.
 - [ ] **Step 2:** Em ambiente com `WhatsApp__Enabled=true` e número de teste da Meta: cadastrar template aprovado com 3 variáveis, enviar manualmente para um número de teste e confirmar recebimento com os valores e transição Sent → Delivered via webhook. Registrar resultado no `PLANEJAMENTO.md`; se não houver número de teste, registrar como pendência (não marcar como validado).
