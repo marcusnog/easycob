@@ -820,7 +820,7 @@ namespace EasyCob.Core.Data.Migrations
                         .WithMany()
                         .HasForeignKey("TenantId", "InstallmentId")
                         .HasPrincipalKey("TenantId", "Id")
-                        .OnDelete(DeleteBehavior.SetNull);
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("EasyCob.Core.Modules.Messaging.MessageTemplate", null)
                         .WithMany()

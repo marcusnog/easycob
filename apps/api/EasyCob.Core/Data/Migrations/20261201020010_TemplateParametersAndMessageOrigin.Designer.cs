@@ -13,7 +13,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace EasyCob.Core.Data.Migrations
 {
     [DbContext(typeof(EasyCobDbContext))]
-    [Migration("20261201015522_TemplateParametersAndMessageOrigin")]
+    [Migration("20261201020010_TemplateParametersAndMessageOrigin")]
     partial class TemplateParametersAndMessageOrigin
     {
         /// <inheritdoc />
@@ -823,7 +823,7 @@ namespace EasyCob.Core.Data.Migrations
                         .WithMany()
                         .HasForeignKey("TenantId", "InstallmentId")
                         .HasPrincipalKey("TenantId", "Id")
-                        .OnDelete(DeleteBehavior.SetNull);
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("EasyCob.Core.Modules.Messaging.MessageTemplate", null)
                         .WithMany()

@@ -100,8 +100,8 @@ Valores monetários usam a moeda do tenant (`Tenant.Currency`) e cultura `pt-BR`
 
 ## 5. Modelo de dados (proposta)
 
-- `MessageTemplate`: `+ Parameters` (jsonb, lista ordenada de campos), `+ BodyPreview` (texto, opcional).
-- `Message`: `+ InstallmentId` (nullable, FK composta com tenant), `+ CollectionRuleId` (nullable), `+ Origin` (`Rule`/`Manual`/`Bulk`), `+ RenderedParameters` (jsonb), `+ CancelReason`; `+ IdempotencyKey` com índice único por tenant.
+- `MessageTemplate`: `+ Parameters` (`text[]`, coleção primitiva do Npgsql, lista ordenada de campos), `+ BodyPreview` (texto, opcional).
+- `Message`: `+ InstallmentId` (nullable, FK composta com tenant), `+ CollectionRuleId` (nullable), `+ Origin` (`Rule`/`Manual`/`Bulk`), `+ RenderedParameters` (`text[]`, coleção primitiva do Npgsql), `+ CancelReason`; `+ IdempotencyKey` com índice único por tenant.
 - `MessageStatus`: `+ Cancelled` (acrescentado ao final para preservar os valores inteiros existentes).
 - Índice único parcial `(tenant_id, installment_id, collection_rule_id)` para mensagens de régua.
 - Migração compatível com rolling deploy (DAT-001): colunas novas anuláveis; mensagens antigas sem parcela continuam enviáveis sem parâmetros.

@@ -90,7 +90,7 @@ namespace EasyCob.Core.Data.Migrations
                 columns: new[] { "tenant_id", "installment_id" },
                 principalTable: "installments",
                 principalColumns: new[] { "tenant_id", "id" },
-                onDelete: ReferentialAction.SetNull);
+                onDelete: ReferentialAction.Restrict);
         }
 
         /// <inheritdoc />

@@ -72,7 +72,7 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
         modelBuilder.Entity<Conversation>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Message>().HasOne<Conversation>().WithMany().HasForeignKey(x => new { x.TenantId, x.ConversationId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<Message>().HasOne<Charge>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChargeId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.SetNull);
-        modelBuilder.Entity<Message>().HasOne<Installment>().WithMany().HasForeignKey(x => new { x.TenantId, x.InstallmentId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.SetNull);
+        modelBuilder.Entity<Message>().HasOne<Installment>().WithMany().HasForeignKey(x => new { x.TenantId, x.InstallmentId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<CollectionRule>().HasOne<MessageTemplate>().WithMany().HasForeignKey(x => new { x.TenantId, x.MessageTemplateId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Message>().HasOne<MessageTemplate>().WithMany().HasForeignKey(x => new { x.TenantId, x.MessageTemplateId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
