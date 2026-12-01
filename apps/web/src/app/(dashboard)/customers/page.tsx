@@ -1,5 +1,5 @@
 import { revalidatePath } from "next/cache";
-import { api } from "@/lib/api";
+import { api, civilDate, money } from "@/lib/api";
 import { canManageFinance, canOperate, isAdmin, toRole } from "@/lib/roles";
 import SubmitButton from "@/components/submit-button";
 import Link from "next/link";
@@ -7,11 +7,15 @@ import ContactForm from "./contact-form";
 import { setConsent } from "./contact-actions";
 import ImportForm from "./import-form";
 import LifecycleForm from "./lifecycle-form";
+import SubscriptionForm from "../subscriptions/subscription-form";
+import { subscriptionPill, subscriptionStatuses } from "../subscriptions/labels";
 
 type Customer = { id: string; name: string; document?: string; createdAt: string };
 type Contact = { id: string; phone?: string; email?: string; whatsAppOptIn: boolean; consentAt?: string; optOutAt?: string };
 type CustomerDetail = Customer & { contacts: Contact[] };
 type CurrentUser = { role: string };
+type CustomerSubscription = { id: string; description: string; amount: number; dayOfMonth: number; nextDueDate: string; status: number };
+type ProductOption = { id: string; name: string; unitPrice: number };
 
 async function createCustomer(formData: FormData) {
   "use server";
@@ -31,6 +35,18 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   let selected: CustomerDetail | null = null;
   if (params.customer && /^[\da-f-]{36}$/i.test(params.customer)) {
     try { selected = await api<CustomerDetail>(`/customers/${params.customer}`); } catch { /* Exibe a falha abaixo. */ }
+  }
+
+  let subscriptions: CustomerSubscription[] = [];
+  let products: ProductOption[] = [];
+  let subscriptionsFailed = false;
+  if (selected) {
+    try {
+      [subscriptions, products] = await Promise.all([
+        api<CustomerSubscription[]>(`/subscriptions?customerId=${selected.id}`),
+        canManageFinance(role) ? api<ProductOption[]>("/products") : Promise.resolve([] as ProductOption[]),
+      ]);
+    } catch { subscriptionsFailed = true; }
   }
 
   return (
@@ -66,6 +82,23 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
             </ul>}
           </div>
         </div>
+        <section style={{ marginTop: "1.5rem" }} aria-labelledby="subscription-title">
+          <h2 id="subscription-title">Assinaturas</h2>
+          <div className="grid split">
+            {canManageFinance(role) ? <SubscriptionForm key={selected.id} customerId={selected.id} products={products} /> : <div />}
+            <div>
+              {subscriptionsFailed ? <p className="error" role="alert">Não foi possível carregar as assinaturas.</p>
+                : subscriptions.length === 0 ? <p className="muted">Nenhuma assinatura para este cliente.</p>
+                : <ul className="settings-list">
+                  {subscriptions.map(item => <li key={item.id}>
+                    <span>{item.description} — {money(item.amount)}, dia {item.dayOfMonth}, próximo vencimento {civilDate(item.nextDueDate)}</span>
+                    <span className={`pill ${subscriptionPill[item.status] ?? ""}`}>{subscriptionStatuses[item.status] ?? "Desconhecida"}</span>
+                  </li>)}
+                </ul>}
+              <p><Link href="/subscriptions">Ver todas as assinaturas</Link></p>
+            </div>
+          </div>
+        </section>
       </section>}
       <div className="grid split">
         <form className="card form" action={createCustomer}>
