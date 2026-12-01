@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { api } from "@/lib/api";
 import { canRetryMessages, isAdmin, toRole, type Role } from "@/lib/roles";
 import ConfigForms from "./config-forms";
@@ -6,7 +7,7 @@ import ReconciliationForm from "./reconciliation-form";
 import { cancelReasonLabel } from "./labels";
 
 type Message = {
-  id: string; chargeId?: string; installmentId?: string | null; installmentNumber?: number | null; installmentCount?: number | null; status: number; origin: number; scheduledAt: string; sentAt?: string; attempts: number;
+  id: string; chargeId?: string | null; chargeDescription?: string | null; installmentId?: string | null; installmentNumber?: number | null; installmentCount?: number | null; status: number; origin: number; scheduledAt: string; sentAt?: string; attempts: number;
   failureCode?: string; cancelReason?: string | null; templateName?: string | null; templateVersion?: number | null;
 };
 type Template = { id: string; name: string; metaTemplateId: string; language: string; version: number };
@@ -63,10 +64,11 @@ export default async function MessagesPage() {
           <p className="empty"><strong>Nenhuma mensagem agendada</strong>As cobranças pendentes geram mensagens de WhatsApp automaticamente.</p>
         ) : (
           <table>
-            <thead><tr><th>Agendamento</th><th>Origem</th><th>Template</th><th>Parcela</th><th>Status</th><th>Tentativas</th><th>Motivo</th><th>Ação</th></tr></thead>
+            <thead><tr><th>Agendamento</th><th>Cobrança</th><th>Origem</th><th>Template</th><th>Parcela</th><th>Status</th><th>Tentativas</th><th>Motivo</th><th>Ação</th></tr></thead>
             <tbody>{messages.map(message =>
               <tr key={message.id}>
                 <td data-label="Agendamento">{new Date(message.scheduledAt).toLocaleString("pt-BR")}</td>
+                <td data-label="Cobrança">{message.chargeId ? <Link href={`/charges?charge=${message.chargeId}`}>{message.chargeDescription ?? "Ver cobrança"}</Link> : "—"}</td>
                 <td data-label="Origem">{origins[message.origin] ?? "—"}</td>
                 <td data-label="Template">{message.templateName ? `${message.templateName} · v${message.templateVersion}` : "—"}</td>
                 <td data-label="Parcela">{message.installmentNumber ? `Parcela ${message.installmentNumber}${message.installmentCount ? `/${message.installmentCount}` : ""}` : "—"}</td>

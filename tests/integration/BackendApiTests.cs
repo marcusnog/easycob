@@ -700,6 +700,8 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Equal(templateName, item.GetProperty("templateName").GetString());
         Assert.Equal(templateVersion, item.GetProperty("templateVersion").GetInt32());
         Assert.Equal(System.Text.Json.JsonValueKind.Null, item.GetProperty("cancelReason").ValueKind);
+        Assert.Equal(seed.ChargeId, item.GetProperty("chargeId").GetGuid());
+        Assert.Equal("Manual", item.GetProperty("chargeDescription").GetString());
     }
 
     private HttpClient ClientAs(string role)

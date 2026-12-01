@@ -82,6 +82,8 @@ internal static class MessagingEndpoints
                     x.Attempts,
                     x.FailureCode,
                     x.CancelReason,
+                    // db.Charges tem o filtro global de tenant: cobrança de outro tenant nunca aparece.
+                    ChargeDescription = db.Charges.Where(c => c.Id == x.ChargeId).Select(c => c.Description).FirstOrDefault(),
                     InstallmentNumber = db.Installments.Where(i => i.Id == x.InstallmentId).Select(i => (int?)i.Number).FirstOrDefault(),
                     InstallmentCount = x.InstallmentId == null ? (int?)null : db.Installments.Count(i => i.ChargeId == x.ChargeId),
                     TemplateName = db.MessageTemplates.Where(t => t.Id == x.MessageTemplateId).Select(t => t.Name).FirstOrDefault(),
