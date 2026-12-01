@@ -105,6 +105,7 @@ Valores monetários usam a moeda do tenant (`Tenant.Currency`) e cultura `pt-BR`
 - `MessageStatus`: `+ Cancelled` (acrescentado ao final para preservar os valores inteiros existentes).
 - Índice único parcial `(tenant_id, installment_id, collection_rule_id)` para mensagens de régua.
 - Migração compatível com rolling deploy (DAT-001): colunas novas anuláveis; mensagens antigas sem parcela continuam enviáveis sem parâmetros.
+- **Implantação**: aplicar a migração → implantar o worker → implantar a API (o worker junto com a API ou antes dela, nunca depois). Com API nova e worker antigo, templates com variáveis seriam enviados sem `components`, a Meta responderia 400 e a mensagem falharia após 5 tentativas, sem a reavaliação de elegibilidade (MSG-019). Rollback: o `Down` da migração não altera mensagens já em `status = 6` (Cancelada), que versões anteriores da interface exibem como estado desconhecido.
 
 ## 6. Decisões de projeto
 
