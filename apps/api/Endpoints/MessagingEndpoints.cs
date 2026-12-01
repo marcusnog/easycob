@@ -82,6 +82,8 @@ internal static class MessagingEndpoints
                     x.Attempts,
                     x.FailureCode,
                     x.CancelReason,
+                    InstallmentNumber = db.Installments.Where(i => i.Id == x.InstallmentId).Select(i => (int?)i.Number).FirstOrDefault(),
+                    InstallmentCount = x.InstallmentId == null ? (int?)null : db.Installments.Count(i => i.ChargeId == x.ChargeId),
                     TemplateName = db.MessageTemplates.Where(t => t.Id == x.MessageTemplateId).Select(t => t.Name).FirstOrDefault(),
                     TemplateVersion = db.MessageTemplates.Where(t => t.Id == x.MessageTemplateId).Select(t => (int?)t.Version).FirstOrDefault()
                 }).ToListAsync(ct);

@@ -5,7 +5,7 @@ import ReconciliationForm from "./reconciliation-form";
 import { cancelReasonLabel } from "./labels";
 
 type Message = {
-  id: string; chargeId?: string; installmentId?: string | null; status: number; origin: number; scheduledAt: string; sentAt?: string; attempts: number;
+  id: string; chargeId?: string; installmentId?: string | null; installmentNumber?: number | null; installmentCount?: number | null; status: number; origin: number; scheduledAt: string; sentAt?: string; attempts: number;
   failureCode?: string; cancelReason?: string | null; templateName?: string | null; templateVersion?: number | null;
 };
 type Template = { id: string; name: string; metaTemplateId: string; language: string; version: number };
@@ -64,7 +64,7 @@ export default async function MessagesPage() {
                 <td data-label="Agendamento">{new Date(message.scheduledAt).toLocaleString("pt-BR")}</td>
                 <td data-label="Origem">{origins[message.origin] ?? "—"}</td>
                 <td data-label="Template">{message.templateName ? `${message.templateName} · v${message.templateVersion}` : "—"}</td>
-                <td data-label="Parcela">{message.installmentId ? <span title={message.installmentId}>Parcela vinculada</span> : "—"}</td>
+                <td data-label="Parcela">{message.installmentNumber ? `Parcela ${message.installmentNumber}${message.installmentCount ? `/${message.installmentCount}` : ""}` : "—"}</td>
                 <td data-label="Status"><span className={`pill ${pillClass[message.status] ?? ""}`}>{statuses[message.status] ?? "Desconhecido"}</span></td>
                 <td data-label="Tentativas">{message.attempts}</td>
                 <td data-label="Motivo" className="muted">{message.cancelReason ? <span title={message.cancelReason}>{cancelReasonLabel(message.cancelReason)}</span> : message.failureCode || "—"}</td>

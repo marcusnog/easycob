@@ -624,6 +624,21 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task Messages_List_IncludesInstallmentNumber()
+    {
+        var seed = await SeedManualAsync();
+        var created = await ClientAs("Admin").PostAsJsonAsync("/messages/manual",
+            new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId, installmentId = seed.Installments[1] });
+        var id = (await created.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+
+        var list = await ClientAs("Viewer").GetFromJsonAsync<System.Text.Json.JsonElement>("/messages");
+
+        var item = list.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal(2, item.GetProperty("installmentNumber").GetInt32());
+        Assert.Equal(3, item.GetProperty("installmentCount").GetInt32());
+    }
+
+    [Fact]
     public async Task Messages_List_IncludesOriginAndTemplate()
     {
         var seed = await SeedManualAsync();
