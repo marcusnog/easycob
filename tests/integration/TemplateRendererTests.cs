@@ -32,6 +32,18 @@ public sealed class TemplateRendererTests
     }
 
     [Fact]
+    public void Validate_OverflowingPlaceholderIndex_ReturnsError()
+    {
+        Assert.NotNull(TemplateRenderer.Validate(["cliente.nome"], "{{99999999999}}"));
+    }
+
+    [Fact]
+    public void Preview_OverflowingPlaceholderIndex_LeavesPlaceholder()
+    {
+        Assert.Equal("{{99999999999}} Maria", TemplateRenderer.Preview("{{99999999999}} {{1}}", ["Maria"]));
+    }
+
+    [Fact]
     public void Render_MappedFields_ReturnsValuesInOrder()
     {
         var values = new Dictionary<string, string>

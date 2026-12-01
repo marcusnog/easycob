@@ -40,10 +40,15 @@ public static partial class TemplateRenderer
 
         if (string.IsNullOrWhiteSpace(bodyPreview)) return null;
 
-        var expected = PlaceholderRegex().Matches(bodyPreview)
-            .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
-            .DefaultIfEmpty(0)
-            .Max();
+        var expected = 0;
+        foreach (Match match in PlaceholderRegex().Matches(bodyPreview))
+        {
+            if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+                || index > MaxFields)
+                return $"Variável inválida no texto de exemplo: {match.Value}.";
+            expected = Math.Max(expected, index);
+        }
+
         return expected == parameters.Count
             ? null
             : $"O texto de exemplo tem {expected} variável(is), mas foram mapeados {parameters.Count} campo(s).";
@@ -55,7 +60,8 @@ public static partial class TemplateRenderer
     public static string Preview(string bodyPreview, IReadOnlyList<string> rendered) =>
         PlaceholderRegex().Replace(bodyPreview, m =>
         {
-            var index = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (!int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                return m.Value;
             return index >= 1 && index <= rendered.Count ? rendered[index - 1] : m.Value;
         });
 
