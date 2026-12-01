@@ -34,24 +34,31 @@ public static partial class TemplateRenderer
         if (parameters.Count > MaxFields)
             return $"Um template aceita no máximo {MaxFields} campos.";
 
-        var unknown = parameters.FirstOrDefault(p => !TemplateFields.All.Contains(p));
-        if (unknown is not null)
-            return $"Campo desconhecido: {unknown}.";
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(parameters[i]))
+                return $"Campo vazio na posição {i + 1}.";
+            if (!TemplateFields.All.Contains(parameters[i]))
+                return $"Campo desconhecido: {parameters[i]}.";
+        }
 
         if (string.IsNullOrWhiteSpace(bodyPreview)) return null;
 
-        var expected = 0;
+        var indices = new SortedSet<int>();
         foreach (Match match in PlaceholderRegex().Matches(bodyPreview))
         {
             if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
-                || index > MaxFields)
+                || index < 1 || index > MaxFields)
                 return $"Variável inválida no texto de exemplo: {match.Value}.";
-            expected = Math.Max(expected, index);
+            indices.Add(index);
         }
 
-        return expected == parameters.Count
-            ? null
-            : $"O texto de exemplo tem {expected} variável(is), mas foram mapeados {parameters.Count} campo(s).";
+        var expected = indices.Count == 0 ? 0 : indices.Max;
+        if (expected != parameters.Count)
+            return $"O texto de exemplo tem {expected} variável(is), mas foram mapeados {parameters.Count} campo(s).";
+        if (indices.Count != expected)
+            return "As variáveis do texto de exemplo devem ser sequenciais, de {{1}} até {{N}}, sem lacunas.";
+        return null;
     }
 
     public static IReadOnlyList<string> Render(IReadOnlyList<string> parameters, IReadOnlyDictionary<string, string> values) =>

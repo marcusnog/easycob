@@ -12,6 +12,27 @@ public sealed class TemplateRendererTests
     }
 
     [Fact]
+    public void Validate_NullField_ReturnsError()
+    {
+        Assert.NotNull(TemplateRenderer.Validate([null!], null));
+        Assert.NotNull(TemplateRenderer.Validate(["cliente.nome", " "], null));
+    }
+
+    [Fact]
+    public void Validate_ZeroPlaceholder_ReturnsError()
+    {
+        Assert.NotNull(TemplateRenderer.Validate(["cliente.nome"], "{{0}} {{1}}"));
+        Assert.NotNull(TemplateRenderer.Validate([], "{{0}}"));
+    }
+
+    [Fact]
+    public void Validate_GapInPlaceholders_ReturnsError()
+    {
+        Assert.NotNull(TemplateRenderer.Validate(["cliente.nome", "parcela.valor", "parcela.numero"], "{{1}} {{3}}"));
+        Assert.NotNull(TemplateRenderer.Validate(["cliente.nome", "parcela.valor", "parcela.numero"], "{{1}} {{1}} {{3}}"));
+    }
+
+    [Fact]
     public void Validate_ElevenFields_ReturnsError()
     {
         var parameters = Enumerable.Repeat("cliente.nome", 11).ToArray();

@@ -255,6 +255,16 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task MessageTemplate_NullField_IsBadRequest()
+    {
+        var content = new StringContent(
+            $$"""{"name":"Template {{Guid.NewGuid():N}}","metaTemplateId":"cobranca_teste","language":"pt_BR","parameters":[null]}""",
+            System.Text.Encoding.UTF8, "application/json");
+        var response = await AdminClient().PostAsync("/message-templates", content);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task MessageTemplate_FieldsCatalog_ReturnsEightFields()
     {
         var fields = await AdminClient().GetFromJsonAsync<string[]>("/message-templates/fields");
