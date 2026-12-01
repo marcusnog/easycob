@@ -45,7 +45,9 @@ public static class ChargeIssuer
         var (phone, _) = await MessageRecipient.ResolveAsync(db, tenantId, draft.CustomerId, ct);
         if (phone is not null)
         {
-            var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == draft.CustomerId, ct);
+            // Procura primeiro na unidade de trabalho atual: ciclos acumulados criam a conversa uma única vez.
+            var conversation = db.Conversations.Local.FirstOrDefault(x => x.CustomerId == draft.CustomerId)
+                ?? await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == draft.CustomerId, ct);
             if (conversation is null)
             {
                 conversation = new Conversation { CustomerId = draft.CustomerId, LastMessageAt = now };

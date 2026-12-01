@@ -122,6 +122,22 @@ namespace EasyCob.Core.Data.Migrations
                 principalTable: "subscriptions",
                 principalColumns: new[] { "tenant_id", "id" },
                 onDelete: ReferentialAction.Restrict);
+
+            migrationBuilder.Sql("""
+                ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+                ALTER TABLE products FORCE ROW LEVEL SECURITY;
+                CREATE POLICY tenant_isolation ON products
+                    USING (tenant_id = nullif(current_setting('easycob.tenant_id', true), '')::uuid)
+                    WITH CHECK (tenant_id = nullif(current_setting('easycob.tenant_id', true), '')::uuid);
+                """);
+
+            migrationBuilder.Sql("""
+                ALTER TABLE subscriptions ENABLE ROW LEVEL SECURITY;
+                ALTER TABLE subscriptions FORCE ROW LEVEL SECURITY;
+                CREATE POLICY tenant_isolation ON subscriptions
+                    USING (tenant_id = nullif(current_setting('easycob.tenant_id', true), '')::uuid)
+                    WITH CHECK (tenant_id = nullif(current_setting('easycob.tenant_id', true), '')::uuid);
+                """);
         }
 
         /// <inheritdoc />
@@ -131,8 +147,20 @@ namespace EasyCob.Core.Data.Migrations
                 name: "FK_charges_subscriptions_tenant_id_subscription_id",
                 table: "charges");
 
+            migrationBuilder.Sql("""
+                DROP POLICY IF EXISTS tenant_isolation ON subscriptions;
+                ALTER TABLE subscriptions NO FORCE ROW LEVEL SECURITY;
+                ALTER TABLE subscriptions DISABLE ROW LEVEL SECURITY;
+                """);
+
             migrationBuilder.DropTable(
                 name: "subscriptions");
+
+            migrationBuilder.Sql("""
+                DROP POLICY IF EXISTS tenant_isolation ON products;
+                ALTER TABLE products NO FORCE ROW LEVEL SECURITY;
+                ALTER TABLE products DISABLE ROW LEVEL SECURITY;
+                """);
 
             migrationBuilder.DropTable(
                 name: "products");

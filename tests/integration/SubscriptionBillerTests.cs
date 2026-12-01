@@ -1,6 +1,7 @@
 using EasyCob.Core.Data;
 using EasyCob.Core.Modules.Billing;
 using EasyCob.Core.Modules.Customers;
+using EasyCob.Core.Modules.Messaging;
 using EasyCob.Core.Modules.Tenancy;
 using EasyCob.Core.Tenancy;
 using EasyCob.Worker;
@@ -233,5 +234,72 @@ public sealed class SubscriptionBillerTests
             Assert.Equal(seeded.Subscription.NextDueDate.AddMonths(1), loaded.NextDueDate);
             Assert.Equal(1, audits);
         }
+    }
+
+    private static async Task<MessageTemplate> SeedMessagingAsync(ServiceProvider provider, Tenant tenant, Customer customer, int? ruleDaysOffset = null)
+    {
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenant.Id;
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        db.Contacts.Add(new Contact
+        {
+            CustomerId = customer.Id,
+            Phone = "+5511999990000",
+            WhatsAppOptIn = true,
+            ConsentAt = DateTimeOffset.UtcNow
+        });
+        var template = new MessageTemplate { Name = "Lembrete", MetaTemplateId = "lembrete", Language = "pt_BR" };
+        db.MessageTemplates.Add(template);
+        if (ruleDaysOffset is { } offset)
+            db.CollectionRules.Add(new CollectionRule { MessageTemplateId = template.Id, Name = "Régua", DaysOffset = offset });
+        await db.SaveChangesAsync();
+        return template;
+    }
+
+    [Fact]
+    public async Task Run_MissedCyclesWithoutConversation_CreatesSingleConversation()
+    {
+        using var provider = CreateProvider();
+        var (tenant, customer, subscription) = await SeedAsync(provider, new DateOnly(2027, 1, 10));
+        await SeedMessagingAsync(provider, tenant, customer);
+        using var biller = CreateBiller(provider);
+
+        await biller.RunAsync(new DateTimeOffset(2027, 4, 1, 12, 0, 0, TimeSpan.Zero));
+
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenant.Id;
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        Assert.Equal(3, await db.Charges.CountAsync(x => x.SubscriptionId == subscription.Id));
+        Assert.Equal(1, await db.Conversations.CountAsync(x => x.CustomerId == customer.Id));
+    }
+
+    [Fact]
+    public async Task Run_WithCollectionRule_SchedulesMessageAndPublishesOutboxWithSubscription()
+    {
+        using var provider = CreateProvider();
+        var (tenant, customer, subscription) = await SeedAsync(provider, new DateOnly(2027, 1, 10));
+        var template = await SeedMessagingAsync(provider, tenant, customer, ruleDaysOffset: -3);
+        using var biller = CreateBiller(provider);
+        var now = new DateTimeOffset(2027, 1, 6, 12, 0, 0, TimeSpan.Zero);
+
+        await biller.RunAsync(now);
+
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenant.Id;
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        var charge = await db.Charges.SingleAsync(x => x.SubscriptionId == subscription.Id);
+        var message = await db.Messages.SingleAsync(x => x.ChargeId == charge.Id);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(tenant.TimeZone);
+        // Vencimento 10/01 com régua -3: 07/01 às 09:00 locais, depois de "now" (06/01).
+        Assert.Equal(CollectionSchedule.ScheduledAt(charge.DueDate, -3, zone), message.ScheduledAt);
+        Assert.True(message.ScheduledAt > now);
+        Assert.Equal(MessageStatus.Pending, message.Status);
+        Assert.Equal(template.Id, message.MessageTemplateId);
+
+        var outbox = await db.OutboxMessages.SingleAsync(x => x.Type == "billing.charge-created.v1");
+        using var payload = System.Text.Json.JsonDocument.Parse(outbox.Payload);
+        var subscriptionId = payload.RootElement.EnumerateObject()
+            .Single(x => string.Equals(x.Name, "subscriptionId", StringComparison.OrdinalIgnoreCase)).Value.GetGuid();
+        Assert.Equal(subscription.Id, subscriptionId);
     }
 }

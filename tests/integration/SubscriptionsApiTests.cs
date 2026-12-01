@@ -58,7 +58,7 @@ public sealed class SubscriptionsApiTests : IClassFixture<EasyCobApiFactory>
         return (customer.Id, product.Id);
     }
 
-    private async Task<Guid> SeedSubscriptionAsync(Guid tenantId, DateOnly nextDueDate, int dayOfMonth, SubscriptionStatus status = SubscriptionStatus.Active)
+    private async Task<Guid> SeedSubscriptionAsync(Guid tenantId, DateOnly nextDueDate, int dayOfMonth, SubscriptionStatus status = SubscriptionStatus.Active, DateOnly? endDate = null)
     {
         var (customerId, productId) = await SeedAsync(tenantId);
         using var scope = ScopeFor(tenantId);
@@ -71,6 +71,7 @@ public sealed class SubscriptionsApiTests : IClassFixture<EasyCobApiFactory>
             Amount = 50m,
             DayOfMonth = dayOfMonth,
             NextDueDate = nextDueDate,
+            EndDate = endDate,
             Status = status
         };
         db.Subscriptions.Add(subscription);
@@ -208,6 +209,19 @@ public sealed class SubscriptionsApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Equal(SubscriptionStatus.Active, subscription.Status);
         Assert.Equal(expected, subscription.NextDueDate);
         Assert.True(subscription.NextDueDate >= Today);
+    }
+
+    [Fact]
+    public async Task Resume_FirstFutureDueAfterEndDate_FinishesSubscription()
+    {
+        var tenant = NewTenant();
+        var staleDue = new DateOnly(Today.Year - 1, Today.Month, 1);
+        var id = await SeedSubscriptionAsync(tenant, staleDue, 1, SubscriptionStatus.Paused, endDate: Today.AddDays(-1));
+
+        var response = await ClientFor(tenant, "Finance").PostAsync($"/subscriptions/{id}/resume", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(SubscriptionStatus.Finished, (await LoadAsync(tenant, id)).Status);
     }
 
     [Fact]

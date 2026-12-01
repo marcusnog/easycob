@@ -254,7 +254,8 @@ internal static class BillingEndpoints
             var next = subscription.NextDueDate;
             while (next < today) next = SubscriptionCycle.Next(next, subscription.DayOfMonth);
             subscription.NextDueDate = next;
-            subscription.Status = SubscriptionStatus.Active;
+            // Sem vencimento restante dentro do período da assinatura: encerra, como o worker faria.
+            subscription.Status = subscription.EndDate is { } endDate && next > endDate ? SubscriptionStatus.Finished : SubscriptionStatus.Active;
             db.Audit(http.User, "subscription.resumed", nameof(Subscription), id);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
