@@ -15,7 +15,7 @@
 - Catálogo de campos exato: `cliente.nome`, `empresa.nome`, `cobranca.descricao`, `cobranca.saldo`, `parcela.numero`, `parcela.valor`, `parcela.vencimento`, `parcela.dias_atraso`; 0 a 10 campos por template.
 - Moeda formatada com cultura `pt-BR` e `Tenant.Currency`; datas `dd/MM/yyyy`; `parcela.numero` como `n/total`.
 - Régua: 09:00 no `Tenant.TimeZone`, gravado em UTC; agendamento no passado não é criado.
-- Motivos de cancelamento exatos: `charge-paid`, `charge-cancelled`, `installment-paid`, `customer-archived`, `no-opt-in`, `opt-out`.
+- Motivos de cancelamento exatos: `charge-paid`, `charge-cancelled`, `installment-paid`, `customer-archived`, `no-opt-in`, `opt-out`, `duplicate` (mesma parcela e template enviada nas últimas 24 h).
 - `MessageStatus.Cancelled` acrescentado **ao final** do enum (valor 6).
 - Janela de duplicidade manual: 24 h; lote: até 200 cobranças; espaçamento `Messaging:BulkSpacingSeconds` (padrão 2).
 - Papéis: template/regra Owner/Admin; envio manual Owner/Admin/Finance/Collector; lote Owner/Admin/Finance.

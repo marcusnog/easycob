@@ -169,6 +169,19 @@ public sealed class WhatsAppDispatcher(
         if (contacts.Any(x => x.OptOutAt is not null)) return Cancel(message, "opt-out");
         if (!contacts.Any(x => x.WhatsAppOptIn)) return Cancel(message, "no-opt-in");
 
+        // MSG-019/MSG-023: a mesma parcela e template já saiu nas últimas 24 h (ex.: envio manual antes do
+        // lembrete da régua). Sem parcela, compara cobrança + template com parcela nula.
+        if (message.ChargeId is { } sentChargeId)
+        {
+            var recentSince = now.AddHours(-24);
+            var alreadySent = await db.Messages.IgnoreQueryFilters().AsNoTracking().AnyAsync(x =>
+                x.TenantId == message.TenantId && x.Id != message.Id && x.ChargeId == sentChargeId
+                && x.InstallmentId == message.InstallmentId && x.MessageTemplateId == message.MessageTemplateId
+                && (x.Status == MessageStatus.Sent || x.Status == MessageStatus.Delivered || x.Status == MessageStatus.Read)
+                && x.SentAt >= recentSince, ct);
+            if (alreadySent) return Cancel(message, "duplicate");
+        }
+
         var rendered = TemplateRenderer.Render(template.Parameters, values);
         message.RenderedParameters = [.. rendered];
         return rendered;

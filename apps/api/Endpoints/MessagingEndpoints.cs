@@ -226,18 +226,22 @@ internal static class MessagingEndpoints
     }
 
     /// <summary>
-    /// Agenda a mensagem (sem salvar). MSG-023: sob o lock da parcela, retorna null se já há mensagem pendente
-    /// ou enviada nas últimas 24h para a mesma parcela e template.
+    /// Agenda a mensagem (sem salvar). MSG-023: sob o lock da parcela, retorna null se já há mensagem
+    /// Pendente/Enviando agendada para as próximas 24 h, ou Enviada/Entregue/Lida nas últimas 24 h, para a mesma
+    /// parcela e template. Lembretes da régua agendados para depois disso não bloqueiam o envio manual/lote; o
+    /// dispatcher descarta o que sair depois com o mesmo template em menos de 24 h (motivo "duplicate").
     /// </summary>
     private static async Task<Message?> TryScheduleAsync(
         EasyCobDbContext db, Guid tenantId, Guid chargeId, ChargeMessageContext context, Guid templateId, string phone,
         MessageOrigin origin, DateTimeOffset scheduledAt, string? idempotencyKey, CancellationToken ct)
     {
         await MessageSendLock.AcquireForInstallmentAsync(db, tenantId, chargeId, context.InstallmentId, templateId, ct);
-        var recentSince = DateTimeOffset.UtcNow.AddHours(-24);
+        var now = DateTimeOffset.UtcNow;
+        var recentSince = now.AddHours(-24);
+        var pendingUntil = now.AddHours(24);
         var duplicate = await db.Messages.AnyAsync(x =>
             x.ChargeId == chargeId && x.InstallmentId == context.InstallmentId && x.MessageTemplateId == templateId
-            && (x.Status == MessageStatus.Pending || x.Status == MessageStatus.Sending
+            && (((x.Status == MessageStatus.Pending || x.Status == MessageStatus.Sending) && x.ScheduledAt <= pendingUntil)
                 || ((x.Status == MessageStatus.Sent || x.Status == MessageStatus.Delivered || x.Status == MessageStatus.Read)
                     && (x.SentAt ?? x.CreatedAt) >= recentSince)), ct);
         if (duplicate) return null;

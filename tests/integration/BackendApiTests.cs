@@ -472,6 +472,46 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task ManualMessage_FutureRulePending_IsAccepted()
+    {
+        var seed = await SeedManualAsync();
+        await AddRulePendingAsync(seed, DateTimeOffset.UtcNow.AddDays(5));
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ManualMessage_RulePendingWithin24h_IsConflict()
+    {
+        var seed = await SeedManualAsync();
+        await AddRulePendingAsync(seed, DateTimeOffset.UtcNow.AddHours(2));
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    private async Task AddRulePendingAsync((Guid ChargeId, Guid TemplateId, Guid[] Installments) seed, DateTimeOffset scheduledAt)
+    {
+        using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        db.Messages.Add(new EasyCob.Core.Modules.Messaging.Message
+        {
+            ConversationId = Guid.NewGuid(),
+            ChargeId = seed.ChargeId,
+            InstallmentId = seed.Installments[0],
+            CollectionRuleId = Guid.NewGuid(),
+            Origin = EasyCob.Core.Modules.Messaging.MessageOrigin.Rule,
+            MessageTemplateId = seed.TemplateId,
+            Recipient = "5511988880000",
+            ScheduledAt = scheduledAt
+        });
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
     public async Task ManualMessage_ContactOptedOut_IsUnprocessable()
     {
         var seed = await SeedManualAsync(optedOut: true);

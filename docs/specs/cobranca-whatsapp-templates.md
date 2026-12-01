@@ -75,14 +75,14 @@ Valores monetários usam a moeda do tenant (`Tenant.Currency`) e cultura `pt-BR`
 
 ### Elegibilidade no envio
 
-- **MSG-019** Imediatamente antes de chamar a Meta, o dispatcher reavalia: cobrança Paga ou Cancelada, parcela quitada, cliente arquivado, contato sem opt-in ou com opt-out. Qualquer um encerra a mensagem no novo estado **Cancelada** com motivo (`charge-paid`, `charge-cancelled`, `installment-paid`, `customer-archived`, `no-opt-in`, `opt-out`), sem chamar a Meta. Como pagamentos são registrados por cobrança, a parcela *n* é considerada quitada quando o total pago cobre a soma das parcelas 1..*n* (pagamentos abatem as parcelas mais antigas primeiro).
+- **MSG-019** Imediatamente antes de chamar a Meta, o dispatcher reavalia: cobrança Paga ou Cancelada, parcela quitada, cliente arquivado, contato sem opt-in ou com opt-out. Qualquer um encerra a mensagem no novo estado **Cancelada** com motivo (`charge-paid`, `charge-cancelled`, `installment-paid`, `customer-archived`, `no-opt-in`, `opt-out`, `duplicate`), sem chamar a Meta. O dispatcher também descarta, com motivo `duplicate`, a mensagem cuja mesma parcela e template já foi enviada (Enviada/Entregue/Lida) nas últimas 24 h — por exemplo, um envio manual feito antes do lembrete da régua. Como pagamentos são registrados por cobrança, a parcela *n* é considerada quitada quando o total pago cobre a soma das parcelas 1..*n* (pagamentos abatem as parcelas mais antigas primeiro).
 - **MSG-020** Os valores renderizados são calculados no envio (refletem o saldo atual) e gravados na mensagem para rastreabilidade. Não entram em logs (MSG-011).
 
 ### Envio manual
 
 - **MSG-021** Owner, Admin, Finance e Collector podem enviar uma cobrança agora, escolhendo template e parcela (padrão: a parcela em aberto de vencimento mais antigo).
 - **MSG-022** Antes de confirmar, a interface mostra a pré-visualização: o texto de referência preenchido ou, sem ele, a lista "variável → valor".
-- **MSG-023** Envio manual é rejeitado com 409 se já existir mensagem Pendente/Enviando, ou Enviada/Entregue/Lida nas últimas 24 h, para a mesma parcela e template.
+- **MSG-023** Envio manual é rejeitado com 409 se já existir mensagem Pendente/Enviando agendada para as próximas 24 h, ou Enviada/Entregue/Lida nas últimas 24 h, para a mesma parcela e template. Lembretes da régua agendados para depois disso não bloqueiam o envio.
 - **MSG-024** O envio manual aceita `Idempotency-Key`; repetir a chave devolve a mesma mensagem sem criar outra.
 - **MSG-025** Envio manual gera auditoria `message.manual-sent` com usuário, cobrança, parcela e template.
 

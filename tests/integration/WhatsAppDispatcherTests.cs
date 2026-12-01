@@ -170,6 +170,28 @@ public sealed class WhatsAppDispatcherTests
     }
 
     [Fact]
+    public async Task Prepare_SameTemplateSentWithin24h_CancelsWithDuplicate()
+    {
+        var fixture = await Fixture.CreateAsync(previousSentAt: Now.AddHours(-1));
+
+        var result = await fixture.PrepareAsync();
+
+        Assert.Null(result);
+        await fixture.AssertCancelledAsync("duplicate");
+    }
+
+    [Fact]
+    public async Task Prepare_SameTemplateSentMoreThan24hAgo_Sends()
+    {
+        var fixture = await Fixture.CreateAsync(previousSentAt: Now.AddHours(-25));
+
+        var result = await fixture.PrepareAsync();
+
+        Assert.Equal(["Maria", "R$ 200,00", "10/01/2027"], result);
+        Assert.Equal(MessageStatus.Sending, (await fixture.LoadMessageAsync()).Status);
+    }
+
+    [Fact]
     public async Task Send_PrepareThrows_ReturnsToPendingWithPrepareError()
     {
         var fixture = await Fixture.CreateAsync(timeZone: "Invalid/Zone");
@@ -255,7 +277,8 @@ public sealed class WhatsAppDispatcherTests
             bool archived = false,
             bool withCharge = true,
             string recipient = Phone,
-            string timeZone = "America/Sao_Paulo")
+            string timeZone = "America/Sao_Paulo",
+            DateTimeOffset? previousSentAt = null)
         {
             var services = new ServiceCollection();
             var database = Guid.NewGuid().ToString();
@@ -307,6 +330,22 @@ public sealed class WhatsAppDispatcherTests
                 Attempts = 1
             };
             db.Messages.Add(message);
+            if (previousSentAt is { } sentAt)
+            {
+                // Mesma parcela e template já enviada (ex.: envio manual antes do horário da régua).
+                db.Messages.Add(new Message
+                {
+                    ConversationId = conversation.Id,
+                    ChargeId = message.ChargeId,
+                    InstallmentId = message.InstallmentId,
+                    MessageTemplateId = template.Id,
+                    Recipient = recipient,
+                    Origin = MessageOrigin.Manual,
+                    ScheduledAt = sentAt,
+                    SentAt = sentAt,
+                    Status = MessageStatus.Sent
+                });
+            }
             await db.SaveChangesAsync();
             return new Fixture(provider, tenant.Id, message.Id, contact.Id);
         }
