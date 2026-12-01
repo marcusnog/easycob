@@ -696,7 +696,15 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     public async Task BulkMessage_ChargeFromOtherTenant_IsInvalid()
     {
         var own = await SeedManualAsync(overdue: true);
-        var foreign = await SeedManualAsync(overdue: true, tenantId: EasyCobApiFactory.SecondTenant);
+        // Tenant próprio: SecondTenant precisa continuar sem clientes (Customers_DifferentTenant_DoesNotLeak).
+        var otherTenant = Guid.NewGuid();
+        using (var tenantScope = ScopeFor(otherTenant))
+        {
+            var tenantDb = tenantScope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            tenantDb.Tenants.Add(new Tenant { Id = otherTenant, Name = "Outro tenant" });
+            await tenantDb.SaveChangesAsync();
+        }
+        var foreign = await SeedManualAsync(overdue: true, tenantId: otherTenant);
 
         var response = await ClientAs("Admin").PostAsJsonAsync("/messages/bulk",
             new { messageTemplateId = own.TemplateId, chargeIds = new[] { foreign.ChargeId } });
@@ -705,7 +713,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var item = Assert.Single((await response.Content.ReadFromJsonAsync<List<BulkItem>>())!);
         Assert.Equal("invalid", item.Result);
         Assert.Null(item.MessageId);
-        using var scope = ScopeFor(EasyCobApiFactory.SecondTenant);
+        using var scope = ScopeFor(otherTenant);
         Assert.False(await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().Messages.AnyAsync(x => x.ChargeId == foreign.ChargeId));
     }
 
