@@ -46,6 +46,7 @@ builder.Services.AddHostedService(sp => new SqsConsumer(
     sp.GetRequiredService<ILogger<SqsConsumer>>(),
     queueUrl));
 builder.Services.AddHostedService<OverdueUpdater>();
+builder.Services.AddHostedService<SubscriptionBiller>();
 
 var host = builder.Build();
 host.Run();

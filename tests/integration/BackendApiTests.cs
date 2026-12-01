@@ -22,6 +22,7 @@ using Microsoft.Extensions.Options;
 
 namespace EasyCob.IntegrationTests;
 
+[Collection(ApiTestCollection.Name)]
 public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
 {
     private readonly EasyCobApiFactory factory;

@@ -219,6 +219,11 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 - Implantação (DAT-001): aplicar a migração `TemplateParametersAndMessageOrigin` → implantar o worker → implantar a API (worker junto ou antes da API). API nova com worker antigo enviaria templates com variáveis sem `components` (Meta 400, falha após 5 tentativas, sem reavaliar elegibilidade). Rollback: o `Down` mantém mensagens com `status = 6` (Cancelada), exibidas como estado desconhecido por interfaces anteriores. Ainda não executado em ambiente real.
 - Nota local: o Windows App Control da máquina de desenvolvimento bloqueia a DLL de teste compilada; os testes foram executados no WSL com a imagem do SDK .NET 10.
 
+### Acompanhamento — 01/12/2026 (produtos e assinaturas)
+
+- Entrega (produtos e assinaturas; requisitos PRD-001 e SUB-001..010 em `docs/specs/README.md`, decisão no [ADR 0006](docs/adr/0006-emissao-assinaturas-worker.md)): cadastro de produtos; assinaturas com pausa, retomada e cancelamento; job do worker que emite uma cobrança por ciclo a cada hora, por tenant, com índice único por ciclo, régua aplicada e evento `billing.charge-created.v1`; extração do `ChargeIssuer`. Validado por testes automatizados no contêiner: arquitetura 2/2 e integração 143/143 (EF InMemory). Telas de Produtos e Assinaturas verificadas apenas por lint e typecheck.
+- Pendências reais: (1) índice único por ciclo e concorrência (`ON CONFLICT`/`DbUpdateException`) sem teste em PostgreSQL real. (2) Verificação manual das telas (320 px e teclado) não executada. (3) Implantação não executada; ordem: migration `ProductsAndSubscriptions` → worker → API → web. (4) Busca `ILike` de produtos sem teste (o InMemory não a executa). (5) Sem token de concorrência na assinatura (risco aceito). (6) Cliente arquivado mantém a assinatura Active, sem emitir cobrança (o worker a ignora). (7) Início em mês curto exige o dia igual ao do `StartDate`. (8) Web: produtos acima de 50 não aparecem para seleção. Nada disso é aceite de piloto.
+
 ## 14. Critérios de aceite do MVP
 
 - Nenhum usuário consegue consultar ou alterar dados de outro tenant, inclusive por ID previsível.
