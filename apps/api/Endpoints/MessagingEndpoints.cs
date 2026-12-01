@@ -91,6 +91,7 @@ internal static class MessagingEndpoints
             if (key.Length > 64) return Invalid("Idempotency-Key", "Idempotency-Key deve ter até 64 caracteres.");
             if (key.Length != 0)
             {
+                await MessageSendLock.AcquireForKeyAsync(db, tenant.TenantId, key, ct);
                 var existingId = await db.Messages.Where(x => x.IdempotencyKey == key).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
                 if (existingId is { } same) return Results.Accepted($"/messages/{same}", new { id = same });
             }
@@ -102,9 +103,10 @@ internal static class MessagingEndpoints
             if (reason is not null || prepared.Phone is null) return Results.UnprocessableEntity(new { reason });
 
             // MSG-023: bloqueia duplicidade para a mesma parcela e template.
+            await MessageSendLock.AcquireForInstallmentAsync(db, tenant.TenantId, request.ChargeId, context.InstallmentId, request.MessageTemplateId, ct);
             var recentSince = DateTimeOffset.UtcNow.AddHours(-24);
             var duplicate = await db.Messages.AnyAsync(x =>
-                x.InstallmentId == context.InstallmentId && x.MessageTemplateId == request.MessageTemplateId
+                x.ChargeId == request.ChargeId && x.InstallmentId == context.InstallmentId && x.MessageTemplateId == request.MessageTemplateId
                 && (x.Status == MessageStatus.Pending || x.Status == MessageStatus.Sending
                     || ((x.Status == MessageStatus.Sent || x.Status == MessageStatus.Delivered || x.Status == MessageStatus.Read)
                         && (x.SentAt ?? x.CreatedAt) >= recentSince)), ct);
@@ -129,18 +131,7 @@ internal static class MessagingEndpoints
             };
             db.Messages.Add(message);
             db.Audit(http.User, "message.manual-sent", nameof(Message), message.Id);
-            try
-            {
-                await db.SaveChangesAsync(ct);
-            }
-            catch (DbUpdateException) when (key.Length != 0)
-            {
-                // Corrida na mesma Idempotency-Key: o índice único rejeitou a segunda; devolve a mensagem vencedora.
-                db.ChangeTracker.Clear();
-                var winner = await db.Messages.Where(x => x.IdempotencyKey == key).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
-                if (winner is null) throw;
-                return Results.Accepted($"/messages/{winner}", new { id = winner });
-            }
+            await db.SaveChangesAsync(ct);
             return Results.Accepted($"/messages/{message.Id}", new { id = message.Id });
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
         messages.MapPost("/{id:guid}/retry", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
