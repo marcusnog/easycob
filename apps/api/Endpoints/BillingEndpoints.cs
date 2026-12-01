@@ -36,7 +36,7 @@ internal static class BillingEndpoints
             return charge is null ? Results.NotFound() : Results.Ok(charge);
         });
 
-        group.MapPost("/", async (CreateChargeRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapPost("/", async (CreateChargeRequest request, HttpContext http, EasyCob.Core.Tenancy.TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
             var errors = new Dictionary<string, string[]>();
             var roundedAmount = decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
@@ -54,7 +54,8 @@ internal static class BillingEndpoints
                 DueDate = request.FirstDueDate
             };
             db.Charges.Add(charge);
-            db.Installments.AddRange(InstallmentSchedule.Create(charge.Id, charge.Amount, request.Installments, request.FirstDueDate));
+            var installments = InstallmentSchedule.Create(charge.Id, charge.Amount, request.Installments, request.FirstDueDate);
+            db.Installments.AddRange(installments);
             var contact = await db.Contacts.FirstOrDefaultAsync(x => x.CustomerId == request.CustomerId && x.WhatsAppOptIn && x.Phone != null, ct);
             if (contact is not null)
             {
@@ -65,17 +66,27 @@ internal static class BillingEndpoints
                     db.Conversations.Add(conversation);
                 }
                 var rules = await db.CollectionRules.Where(x => x.Active).ToListAsync(ct);
-                foreach (var rule in rules)
+                var timeZoneId = await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
+                var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+                var now = DateTimeOffset.UtcNow;
+                foreach (var installment in installments)
                 {
-                    var scheduledDate = request.FirstDueDate.AddDays(rule.DaysOffset).ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
-                    db.Messages.Add(new Message
+                    foreach (var rule in rules)
                     {
-                        ConversationId = conversation.Id,
-                        ChargeId = charge.Id,
-                        MessageTemplateId = rule.MessageTemplateId,
-                        Recipient = contact.Phone!,
-                        ScheduledAt = new DateTimeOffset(scheduledDate)
-                    });
+                        var scheduledAt = CollectionSchedule.ScheduledAt(installment.DueDate, rule.DaysOffset, zone);
+                        if (scheduledAt <= now) continue;
+                        db.Messages.Add(new Message
+                        {
+                            ConversationId = conversation.Id,
+                            ChargeId = charge.Id,
+                            InstallmentId = installment.Id,
+                            CollectionRuleId = rule.Id,
+                            Origin = MessageOrigin.Rule,
+                            MessageTemplateId = rule.MessageTemplateId,
+                            Recipient = contact.Phone!,
+                            ScheduledAt = scheduledAt
+                        });
+                    }
                 }
             }
             AddEvent(db, "billing.charge-created.v1", new { charge.Id, charge.CustomerId, charge.Amount, charge.DueDate });

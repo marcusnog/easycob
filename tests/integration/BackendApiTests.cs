@@ -273,6 +273,83 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task ChargeCreate_ThreeInstallmentsOneRule_SchedulesOneMessagePerInstallment()
+    {
+        var (customerId, ruleId) = await SeedCustomerWithRuleAsync();
+        var firstDue = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30);
+
+        var chargeId = await CreateChargeAsync(customerId, firstDue, 3);
+
+        var messages = await MessagesForAsync(chargeId, ruleId);
+        Assert.Equal(3, messages.Count);
+        Assert.Equal(3, messages.Select(x => x.InstallmentId).Distinct().Count());
+        Assert.All(messages, x =>
+        {
+            Assert.Equal(EasyCob.Core.Modules.Messaging.MessageOrigin.Rule, x.Origin);
+            Assert.Equal(ruleId, x.CollectionRuleId);
+            Assert.NotNull(x.InstallmentId);
+        });
+    }
+
+    [Fact]
+    public async Task ChargeCreate_PastSchedule_IsNotCreated()
+    {
+        var (customerId, ruleId) = await SeedCustomerWithRuleAsync();
+        var yesterday = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1);
+
+        var chargeId = await CreateChargeAsync(customerId, yesterday, 2);
+
+        var messages = await MessagesForAsync(chargeId, ruleId);
+        using var scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = EasyCobApiFactory.FirstTenant;
+        var firstInstallmentId = await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().Installments
+            .Where(x => x.ChargeId == chargeId && x.Number == 1).Select(x => x.Id).SingleAsync();
+        Assert.DoesNotContain(messages, x => x.InstallmentId == firstInstallmentId);
+        Assert.Single(messages);
+    }
+
+    private async Task<(Guid CustomerId, Guid RuleId)> SeedCustomerWithRuleAsync()
+    {
+        using var scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = EasyCobApiFactory.FirstTenant;
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Régua" };
+        db.Customers.Add(customer);
+        db.Contacts.Add(new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511999990000", WhatsAppOptIn = true });
+        var template = new EasyCob.Core.Modules.Messaging.MessageTemplate { Name = "lembrete", MetaTemplateId = "lembrete", Language = "pt_BR" };
+        db.MessageTemplates.Add(template);
+        var rule = new EasyCob.Core.Modules.Messaging.CollectionRule { Name = "D-3", MessageTemplateId = template.Id, DaysOffset = -3 };
+        db.CollectionRules.Add(rule);
+        await db.SaveChangesAsync();
+        return (customer.Id, rule.Id);
+    }
+
+    private async Task<Guid> CreateChargeAsync(Guid customerId, DateOnly firstDueDate, int installments)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Finance");
+        var response = await client.PostAsJsonAsync("/charges", new
+        {
+            customerId,
+            description = "Régua",
+            amount = 90m,
+            firstDueDate = firstDueDate.ToString("yyyy-MM-dd"),
+            installments
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+    }
+
+    private async Task<List<EasyCob.Core.Modules.Messaging.Message>> MessagesForAsync(Guid chargeId, Guid ruleId)
+    {
+        using var scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = EasyCobApiFactory.FirstTenant;
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        return await db.Messages.Where(x => x.ChargeId == chargeId && x.CollectionRuleId == ruleId).ToListAsync();
+    }
+
+    [Fact]
     public async Task MessageResolve_AmbiguousDelivery_RequiresExternalIdAndPersistsSentState()
     {
         Guid messageId;
