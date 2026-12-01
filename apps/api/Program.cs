@@ -153,6 +153,14 @@ app.Use(async (context, next) =>
             await db.SaveChangesAsync(context.RequestAborted);
         }
     }
+    // O grupo do IdP é a fonte do papel; mantém o registro local alinhado após promoções/rebaixamentos.
+    var tokenRole = ResolveRole(context.User);
+    if (await db.Users.SingleOrDefaultAsync(x => x.ExternalId == subject, context.RequestAborted) is { } local && local.Role != tokenRole)
+    {
+        local.Role = tokenRole;
+        db.Audit(context.User, "user.role-synced", "User", local.Id);
+        await db.SaveChangesAsync(context.RequestAborted);
+    }
     await next();
     if (transaction is not null && context.Response.StatusCode < 500)
         await transaction.CommitAsync(context.RequestAborted);

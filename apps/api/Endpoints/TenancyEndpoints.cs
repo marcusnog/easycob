@@ -11,11 +11,13 @@ internal static class TenancyEndpoints
         group.MapGet("/me", async (HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             var subject = http.User.FindFirst("sub")?.Value;
-            return await db.Users.Where(x => x.ExternalId == subject).Select(x => new { x.Id, x.Email, x.Role }).SingleOrDefaultAsync(ct) is { } user
-                ? Results.Ok(user) : Results.NotFound();
+            // Papel como texto: o web compara com "Owner"/"Admin" para liberar as telas de configuração.
+            return await db.Users.Where(x => x.ExternalId == subject).SingleOrDefaultAsync(ct) is { } user
+                ? Results.Ok(new { user.Id, user.Email, Role = user.Role.ToString() }) : Results.NotFound();
         });
         group.MapGet("/users", async (EasyCobDbContext db, CancellationToken ct) =>
-            await db.Users.OrderBy(x => x.Email).Select(x => new { x.Id, x.Email, x.Role, x.Active }).ToListAsync(ct))
+            (await db.Users.OrderBy(x => x.Email).ToListAsync(ct))
+                .Select(x => new { x.Id, x.Email, Role = x.Role.ToString(), x.Active }))
             .RequireAuthorization(policy => policy.RequireRole("Owner", "Admin"));
         group.MapGet("/", async (EasyCob.Core.Tenancy.TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
             await db.Tenants.Where(x => x.Id == tenant.TenantId)
