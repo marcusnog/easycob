@@ -161,6 +161,37 @@ public sealed class SubscriptionBillerTests
     }
 
     [Fact]
+    public async Task Run_NextDueDateAfterEndDate_FinishesWithoutCharge()
+    {
+        using var provider = CreateProvider();
+        var (tenant, _, subscription) = await SeedAsync(provider, new DateOnly(2027, 1, 10), endDate: new DateOnly(2027, 1, 5));
+        using var biller = CreateBiller(provider);
+
+        await biller.RunAsync(new DateTimeOffset(2027, 1, 8, 12, 0, 0, TimeSpan.Zero));
+
+        var (charges, loaded, audits) = await LoadAsync(provider, tenant, subscription.Id);
+        Assert.Empty(charges);
+        Assert.Equal(SubscriptionStatus.Finished, loaded.Status);
+        Assert.Equal(0, audits);
+    }
+
+    [Fact]
+    public async Task Run_InvalidTimeZoneInOneTenant_StillProcessesOthers()
+    {
+        using var provider = CreateProvider();
+        var broken = await SeedAsync(provider, new DateOnly(2027, 1, 10), timeZone: "Zona/Inexistente");
+        var healthy = await SeedAsync(provider, new DateOnly(2027, 1, 10));
+        using var biller = CreateBiller(provider);
+
+        await biller.RunAsync(new DateTimeOffset(2027, 1, 8, 12, 0, 0, TimeSpan.Zero));
+
+        var (brokenCharges, _, _) = await LoadAsync(provider, broken.Tenant, broken.Subscription.Id);
+        var (healthyCharges, _, _) = await LoadAsync(provider, healthy.Tenant, healthy.Subscription.Id);
+        Assert.Empty(brokenCharges);
+        Assert.Single(healthyCharges);
+    }
+
+    [Fact]
     public async Task Run_SaoPauloLateEvening_UsesTenantDate()
     {
         using var provider = CreateProvider();
