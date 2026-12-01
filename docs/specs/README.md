@@ -85,6 +85,24 @@ Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, micro
 - **FIN-004** Consulta diária aceita no máximo 366 dias e rejeita período invertido.
 - **FIN-005** Valores do dashboard devem respeitar o tenant e a consistência da projeção documentada.
 
+## Produtos e assinaturas
+
+Decisão de emissão: [ADR 0006](../adr/0006-emissao-assinaturas-worker.md). Escrita de produto e assinatura: Owner, Admin e Finance; leitura: todos os papéis. Alteração de valor ou dia vale apenas para ciclos futuros.
+
+- **PRD-001** Produto exige nome e preço positivo. Arquivar não apaga fisicamente.
+- **SUB-001** Assinatura exige cliente e produto ativos do tenant, valor positivo, dia de 1 a 31 e início hoje ou depois (data civil do tenant).
+- **SUB-002** No vínculo, valor e descrição são copiados do produto. Mudança posterior no preço do produto não altera assinaturas existentes.
+- **SUB-003** Para cada ciclo, o worker emite uma cobrança com uma parcela, vencimento no ciclo e régua aplicada.
+- **SUB-004** Cada ciclo gera no máximo uma cobrança, mesmo com reexecução ou concorrência (índice único).
+- **SUB-005** Assinatura pausada ou encerrada não gera cobrança. Retomar não cobra os ciclos do período pausado.
+- **SUB-006** Ciclos perdidos por indisponibilidade do worker são emitidos, um por ciclo, com o vencimento original.
+- **SUB-007** A cobrança é emitida `LeadDays` dias antes do vencimento. Assinatura com fim não gera ciclo com vencimento depois do fim.
+- **SUB-008** Cancelamento interrompe ciclos futuros e não altera cobranças já emitidas.
+- **SUB-009** Ações de produto e assinatura geram auditoria. Emissão pelo worker registra ator `sistema`.
+- **SUB-010** Cobrança de assinatura gera o mesmo evento `billing.charge-created.v1` da cobrança manual, com `SubscriptionId`.
+
+Verificação: PRD/SUB por testes de integração (EF InMemory) e unidade do cálculo de ciclo. Sem cobertura em PostgreSQL real: unicidade por ciclo e concorrência (SUB-004), `ON CONFLICT`/`DbUpdateException` e a busca `ILike` de produtos.
+
 ## 7. Auditoria
 
 - **AUD-001** Criação, alteração, arquivamento, anonimização, pagamento, cancelamento, consentimento e ações manuais de mensagem devem gerar evento de auditoria.
@@ -95,7 +113,7 @@ Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, micro
 
 - **WEB-001** O aplicativo deve usar Next.js App Router e componentes de servidor por padrão.
 - **WEB-002** Usuário não autenticado deve ser direcionado ao login. Um retorno inválido do provedor deve falhar sem gravar token.
-- **WEB-003** Navegação autenticada deve oferecer Visão geral, Clientes, Cobranças, Mensagens e saída.
+- **WEB-003** Navegação autenticada deve oferecer Visão geral, Clientes, Cobranças, Produtos, Assinaturas, Mensagens e saída.
 - **WEB-004** Dashboard deve apresentar A receber, Em atraso e Recebido em BRL.
 - **WEB-005** Cliente deve poder ser cadastrado e listado.
 - **WEB-006** Cobrança à vista ou parcelada deve poder ser criada e listada com status.
