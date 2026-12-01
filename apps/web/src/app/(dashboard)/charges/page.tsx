@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
-import { api, money } from "@/lib/api";
+import { api, currentRole, money } from "@/lib/api";
+import { canManageFinance, canOperate } from "@/lib/roles";
 import SubmitButton from "@/components/submit-button";
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
@@ -11,8 +12,6 @@ type Customer = { id: string; name: string };
 type Charge = { id: string; customerId: string; description: string; amount: number; dueDate: string; status: number };
 type ChargeDetail = Charge & { payments: { id: string; amount: number; paidAt: string }[]; installments?: { id: string; number: number; amount: number; dueDate: string }[] };
 type Template = { id: string; name: string; version: number };
-const sendRoles = ["Owner", "Admin", "Finance", "Collector"];
-const bulkRoles = ["Owner", "Admin", "Finance"];
 const statuses = ["Aberta", "Em atraso", "Parcial", "Paga", "Cancelada"];
 const pillClass = ["info", "bad", "warn", "ok", "warn"];
 
@@ -40,10 +39,10 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
   if (selectedId && /^[\da-f-]{36}$/i.test(selectedId)) {
     try { selected = await api<ChargeDetail>(`/charges/${selectedId}`); } catch { /* A mensagem abaixo permite tentar novamente. */ }
   }
-  // Perfil desconhecido (falha ao ler /tenant/me): exibe as ações e deixa a API recusar com 403.
-  const role = await api<{ role: string }>("/tenant/me").then(me => me.role, () => null);
-  const canSend = role === null || sendRoles.includes(role);
-  const canBulk = role === null || bulkRoles.includes(role);
+  // Falha ao ler /tenant/me vira "Viewer": as ações de envio ficam ocultas.
+  const role = await currentRole();
+  const canSend = canOperate(role);
+  const canBulk = canManageFinance(role);
   // A lista geral traz só as 50 primeiras por vencimento; o lote busca as em atraso separadamente.
   let overdueCharges: Charge[] = [];
   let overdueFailed = false;

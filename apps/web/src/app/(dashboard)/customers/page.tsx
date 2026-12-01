@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { api } from "@/lib/api";
+import { canManageFinance, canOperate, isAdmin, toRole } from "@/lib/roles";
 import SubmitButton from "@/components/submit-button";
 import Link from "next/link";
 import ContactForm from "./contact-form";
@@ -10,7 +11,7 @@ import LifecycleForm from "./lifecycle-form";
 type Customer = { id: string; name: string; document?: string; createdAt: string };
 type Contact = { id: string; phone?: string; email?: string; whatsAppOptIn: boolean; consentAt?: string; optOutAt?: string };
 type CustomerDetail = Customer & { contacts: Contact[] };
-type CurrentUser = { role: number };
+type CurrentUser = { role: string };
 
 async function createCustomer(formData: FormData) {
   "use server";
@@ -26,6 +27,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   let failed = false;
   const query = params.search?.trim();
   try { [customers, currentUser] = await Promise.all([api<Customer[]>(`/customers${query ? `?search=${encodeURIComponent(query)}` : ""}`), api<CurrentUser>("/tenant/me")]); } catch { failed = true; }
+  const role = toRole(currentUser?.role);
   let selected: CustomerDetail | null = null;
   if (params.customer && /^[\da-f-]{36}$/i.test(params.customer)) {
     try { selected = await api<CustomerDetail>(`/customers/${params.customer}`); } catch { /* Exibe a falha abaixo. */ }
@@ -40,22 +42,22 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           <p className="muted">Cadastre e consulte seus clientes para emitir cobranças.</p>
         </div>
       </div>
-      {currentUser && currentUser.role <= 2 && <div style={{ marginBottom: "1.5rem" }}><ImportForm /></div>}
+      {canManageFinance(role) && <div style={{ marginBottom: "1.5rem" }}><ImportForm /></div>}
       {params.customer && !selected && <p className="error" role="alert">Não foi possível carregar os contatos. Selecione o cliente novamente.</p>}
       {selected && <section className="card" style={{ marginBottom: "1.5rem" }} aria-labelledby="contact-title">
         <div className="table-card-header">
           <h2 id="contact-title">Contatos — {selected.name}</h2>
           <Link className="btn btn-secondary" href="/customers">Fechar</Link>
         </div>
-        {currentUser && currentUser.role <= 3 && <LifecycleForm customer={selected} role={currentUser.role} />}
+        {canOperate(role) && <LifecycleForm customer={selected} role={role} />}
         <div className="grid split" style={{ marginTop: "1.5rem" }}>
-          {currentUser && currentUser.role <= 3 ? <ContactForm customerId={selected.id} /> : <div />}
+          {canOperate(role) ? <ContactForm customerId={selected.id} /> : <div />}
           <div>
             <h2>Contatos cadastrados</h2>
             {selected.contacts.length === 0 ? <p className="muted">Nenhum contato cadastrado.</p> : <ul className="settings-list">
               {selected.contacts.map(contact => <li key={contact.id}>
                 <span>{contact.phone || contact.email}</span>
-                {currentUser && currentUser.role <= 3 && <form action={setConsent.bind(null, selected.id, contact.id, !contact.whatsAppOptIn)}>
+                {canOperate(role) && <form action={setConsent.bind(null, selected.id, contact.id, !contact.whatsAppOptIn)}>
                   <button className={`btn ${contact.whatsAppOptIn ? "btn-secondary" : "btn-primary"}`} type="submit">
                     {contact.whatsAppOptIn ? "Revogar WhatsApp" : "Autorizar WhatsApp"}
                   </button>
@@ -96,7 +98,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
             <table>
               <thead><tr><th>Nome</th><th>Documento</th><th>Cadastro</th><th>Ações</th></tr></thead>
               <tbody>{customers.map(customer =>
-                  <tr key={customer.id}><td data-label="Nome">{customer.name}</td><td data-label="Documento">{customer.document || "—"}</td><td data-label="Cadastro">{new Date(customer.createdAt).toLocaleDateString("pt-BR")}</td><td data-label="Ações"><div className="actions"><Link className="btn btn-secondary" href={`/customers?customer=${customer.id}`}>Ver contatos</Link>{currentUser && currentUser.role <= 1 && <a className="btn btn-secondary" href={`/api/customers/${customer.id}/export`}>Exportar</a>}</div></td></tr>
+                  <tr key={customer.id}><td data-label="Nome">{customer.name}</td><td data-label="Documento">{customer.document || "—"}</td><td data-label="Cadastro">{new Date(customer.createdAt).toLocaleDateString("pt-BR")}</td><td data-label="Ações"><div className="actions"><Link className="btn btn-secondary" href={`/customers?customer=${customer.id}`}>Ver contatos</Link>{isAdmin(role) && <a className="btn btn-secondary" href={`/api/customers/${customer.id}/export`}>Exportar</a>}</div></td></tr>
               )}</tbody>
             </table>
           )}

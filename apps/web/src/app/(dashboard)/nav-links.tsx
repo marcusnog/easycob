@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isAdmin, type Role } from "@/lib/roles";
 
 const icons = {
   overview: (
@@ -47,11 +48,11 @@ const links = [
   { href: "/settings", label: "Configurações", icon: icons.settings },
 ];
 
-export default function NavLinks({ role }: { role: number }) {
+export default function NavLinks({ role }: { role: Role }) {
   const pathname = usePathname();
   return (
     <>
-      {links.filter(link => !link.adminOnly || role <= 1).map((link) => (
+      {links.filter(link => !link.adminOnly || isAdmin(role)).map((link) => (
         <Link key={link.href} href={link.href} className={pathname.startsWith(link.href) ? "active" : undefined}>
           {link.icon}
           {link.label}

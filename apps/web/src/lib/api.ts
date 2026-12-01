@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { toRole, type Role } from "./roles";
 
 const apiUrl = process.env.API_URL ?? "http://localhost:5000";
 
@@ -19,6 +20,11 @@ export async function apiResponse(path: string, init?: RequestInit) {
     cache: "no-store",
     headers,
   });
+}
+
+/** Papel do usuário autenticado; "Viewer" quando /tenant/me falha (mostra só o que todos podem ver). */
+export async function currentRole(): Promise<Role> {
+  try { return toRole((await api<{ role: string }>("/tenant/me")).role); } catch { return "Viewer"; }
 }
 
 export function money(value: number) {

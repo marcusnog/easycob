@@ -2,7 +2,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import NavLinks from "./nav-links";
-import { api } from "@/lib/api";
+import { currentRole } from "@/lib/api";
 
 function LogoMark() {
   return (
@@ -18,8 +18,8 @@ function LogoMark() {
 export default async function DashboardLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const session = await cookies();
   if (!session.has("access_token")) redirect(session.has("refresh_token") ? "/api/auth/refresh" : "/login");
-  let role = 4;
-  try { role = (await api<{ role: number }>("/tenant/me")).role; } catch { /* Mantém somente a navegação comum. */ }
+  // Sem /tenant/me, "Viewer" mantém somente a navegação comum.
+  const role = await currentRole();
 
   return (
     <div className="shell">

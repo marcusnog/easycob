@@ -1,4 +1,5 @@
 import { api } from "@/lib/api";
+import { isAdmin, toRole } from "@/lib/roles";
 import SettingsForm, { type TenantSettings } from "./settings-form";
 
 type Me = { id: string; email: string; role: string };
@@ -14,11 +15,11 @@ export default async function SettingsPage() {
   let failed = false;
   try {
     [tenant, me] = await Promise.all([api<TenantSettings>("/tenant"), api<Me>("/tenant/me")]);
-    if (me.role === "Owner" || me.role === "Admin") users = await api<User[]>("/tenant/users");
+    if (isAdmin(toRole(me.role))) users = await api<User[]>("/tenant/users");
   } catch {
     failed = true;
   }
-  const canEdit = !!me && (me.role === "Owner" || me.role === "Admin");
+  const canEdit = !!me && isAdmin(toRole(me.role));
 
   return (
     <>

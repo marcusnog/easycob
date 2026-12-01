@@ -2,9 +2,10 @@
 
 import { useActionState } from "react";
 import SubmitButton from "@/components/submit-button";
+import { isAdmin, type Role } from "@/lib/roles";
 import { anonymizeCustomer, archiveCustomer, updateCustomer } from "./lifecycle-actions";
 
-export default function LifecycleForm({ customer, role }: { customer: { id: string; name: string; document?: string }; role: number }) {
+export default function LifecycleForm({ customer, role }: { customer: { id: string; name: string; document?: string }; role: Role }) {
   const [updateState, updateAction] = useActionState(updateCustomer.bind(null, customer.id), null);
   const [anonymizeState, anonymizeAction] = useActionState(anonymizeCustomer.bind(null, customer.id), null);
   return <div className="grid split">
@@ -16,7 +17,7 @@ export default function LifecycleForm({ customer, role }: { customer: { id: stri
       {updateState?.ok && <p className="success" role="status">{updateState.ok}</p>}
       <SubmitButton>Salvar alterações</SubmitButton>
     </form>
-    {role <= 1 && <div className="form danger-zone">
+    {isAdmin(role) && <div className="form danger-zone">
       <h2>Privacidade e encerramento</h2>
       <form className="form" action={archiveCustomer.bind(null, customer.id)}>
         <label className="check"><input type="checkbox" required /> Confirmo que desejo arquivar este cliente</label>

@@ -1,4 +1,5 @@
 import { api } from "@/lib/api";
+import { canRetryMessages, isAdmin, toRole, type Role } from "@/lib/roles";
 import ConfigForms from "./config-forms";
 import { retryMessage, setRuleActive } from "./actions";
 import ReconciliationForm from "./reconciliation-form";
@@ -17,9 +18,13 @@ const origins = ["Régua", "Manual", "Lote"];
 export default async function MessagesPage() {
   let messages: Message[] = [];
   let templates: Template[] = [], rules: Rule[] = [], fields: string[] = [];
-  let role = 4;
+  let role: Role = "Viewer";
   let failed = false;
-  try { [messages, templates, rules, { role }, fields] = await Promise.all([api<Message[]>("/messages"), api<Template[]>("/message-templates"), api<Rule[]>("/collection-rules"), api<{ role: number }>("/tenant/me"), api<string[]>("/message-templates/fields")]); } catch { failed = true; }
+  try {
+    let me: { role: string };
+    [messages, templates, rules, me, fields] = await Promise.all([api<Message[]>("/messages"), api<Template[]>("/message-templates"), api<Rule[]>("/collection-rules"), api<{ role: string }>("/tenant/me"), api<string[]>("/message-templates/fields")]);
+    role = toRole(me.role);
+  } catch { failed = true; }
   const templateNames = new Map(templates.map(template => [template.id, `${template.name} · v${template.version}`]));
 
   return (
@@ -31,7 +36,7 @@ export default async function MessagesPage() {
           <p className="muted">Acompanhe as cobranças enviadas pelo WhatsApp e o estado de cada envio.</p>
         </div>
       </div>
-      {role <= 1 && <>
+      {isAdmin(role) && <>
         <ConfigForms templates={templates} fields={fields} />
         <section className="card table-wrap" style={{ margin: "1.5rem 0" }} aria-labelledby="rules-list">
           <div className="table-card-header"><h2 id="rules-list">Regras da régua</h2><span className="pill">{rules.length} regra(s)</span></div>
@@ -68,7 +73,7 @@ export default async function MessagesPage() {
                 <td data-label="Status"><span className={`pill ${pillClass[message.status] ?? ""}`}>{statuses[message.status] ?? "Desconhecido"}</span></td>
                 <td data-label="Tentativas">{message.attempts}</td>
                 <td data-label="Motivo" className="muted">{message.cancelReason ? <span title={message.cancelReason}>{cancelReasonLabel(message.cancelReason)}</span> : message.failureCode || "—"}</td>
-                <td data-label="Ação">{message.status === 4 && (role <= 1 || role === 3) ? <form action={retryMessage.bind(null, message.id)}><button className="btn btn-secondary" type="submit">Reenviar</button></form> : message.status === 5 && role <= 1 ? <ReconciliationForm messageId={message.id} /> : "—"}</td>
+                <td data-label="Ação">{message.status === 4 && canRetryMessages(role) ? <form action={retryMessage.bind(null, message.id)}><button className="btn btn-secondary" type="submit">Reenviar</button></form> : message.status === 5 && isAdmin(role) ? <ReconciliationForm messageId={message.id} /> : "—"}</td>
               </tr>
             )}</tbody>
           </table>
