@@ -98,7 +98,7 @@ public sealed class SubscriptionBiller(IServiceScopeFactory scopeFactory, ILogge
                 await tenantDb.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException exception) when (exception.InnerException is PostgresException
-                { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: CycleIndexName })
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: CycleIndexName })
             {
                 // Outra réplica já emitiu o ciclo: não é erro.
                 tenantDb.ChangeTracker.Clear();
