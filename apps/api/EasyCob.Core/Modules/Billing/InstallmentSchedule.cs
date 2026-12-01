@@ -18,4 +18,11 @@ public static class InstallmentSchedule
             DueDate = firstDueDate.AddMonths(index)
         }).ToArray();
     }
+
+    /// <summary>Uma parcela está quitada quando o total pago cobre as parcelas até ela, em ordem.</summary>
+    public static bool IsSettled(IReadOnlyList<decimal> amountsInOrder, int number, decimal totalPaid)
+    {
+        if (number < 1 || number > amountsInOrder.Count) return false;
+        return totalPaid >= amountsInOrder.Take(number).Sum();
+    }
 }

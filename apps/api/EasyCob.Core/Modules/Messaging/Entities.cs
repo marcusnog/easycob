@@ -10,6 +10,8 @@ public sealed class MessageTemplate : ITenantEntity
     public required string MetaTemplateId { get; set; }
     public required string Language { get; set; }
     public int Version { get; set; } = 1;
+    public List<string> Parameters { get; set; } = [];
+    public string? BodyPreview { get; set; }
 }
 
 public sealed class CollectionRule : ITenantEntity
@@ -45,6 +47,14 @@ public sealed class Message : ITenantEntity
     public DateTimeOffset? SentAt { get; set; }
     public int Attempts { get; set; }
     public string? FailureCode { get; set; }
+    public Guid? InstallmentId { get; set; }
+    public Guid? CollectionRuleId { get; set; }
+    public MessageOrigin Origin { get; set; } = MessageOrigin.Rule;
+    public List<string>? RenderedParameters { get; set; }
+    public string? CancelReason { get; set; }
+    public string? IdempotencyKey { get; set; }
 }
 
-public enum MessageStatus { Pending, Sent, Delivered, Read, Failed, Sending }
+public enum MessageStatus { Pending, Sent, Delivered, Read, Failed, Sending, Cancelled }
+
+public enum MessageOrigin { Rule, Manual, Bulk }

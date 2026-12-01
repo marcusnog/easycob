@@ -75,6 +75,7 @@ Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, micro
 - **MSG-009** Evento externo repetido deve ser aceito sem repetir a transição, usando inbox com chave única.
 - **MSG-010** Mensagem que exceder tentativas deve seguir para DLQ e ação humana.
 - **MSG-011** Logs não podem conter token, corpo integral da conversa ou PII desnecessária.
+- **MSG-012…MSG-027** Cobrança personalizada por WhatsApp (campos de template, agenda por parcela, envio manual e em lote): ver [cobranca-whatsapp-templates.md](cobranca-whatsapp-templates.md).
 
 ## 6. Financeiro
 
@@ -102,6 +103,7 @@ Não faz parte do MVP: Pix, boleto, conciliação bancária, push/offline, micro
 - **WEB-008** A interface deve funcionar desde 320 px, por teclado, com foco visível, rótulos e mensagens de erro anunciadas.
 - **WEB-009** Em telas estreitas, conteúdo não pode provocar rolagem horizontal da página; tabelas podem ter região própria rolável ou modo cartão.
 - **WEB-010** Dados autenticados não devem ser armazenados em cache público nem persistidos offline.
+- Telas da cobrança por WhatsApp (WEB-011…WEB-014): ver [cobranca-whatsapp-templates.md](cobranca-whatsapp-templates.md).
 
 ## 9. API e contratos
 

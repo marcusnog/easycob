@@ -211,6 +211,635 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/message-templates", new { name, metaTemplateId = "x", language = "pt_BR" })).StatusCode);
     }
 
+    private HttpClient AdminClient()
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Admin");
+        return client;
+    }
+
+    [Fact]
+    public async Task MessageTemplate_WithFields_PersistsParametersAndPreview()
+    {
+        var admin = AdminClient();
+        var name = $"Template {Guid.NewGuid():N}";
+        var created = await admin.PostAsJsonAsync("/message-templates", new
+        {
+            name,
+            metaTemplateId = "cobranca_teste",
+            language = "pt_BR",
+            parameters = new[] { "cliente.nome", "parcela.valor" },
+            bodyPreview = "Olá {{1}}, {{2}}"
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+
+        var list = await admin.GetFromJsonAsync<System.Text.Json.JsonElement>("/message-templates");
+        var item = list.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal(new[] { "cliente.nome", "parcela.valor" }, item.GetProperty("parameters").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Equal("Olá {{1}}, {{2}}", item.GetProperty("bodyPreview").GetString());
+    }
+
+    [Fact]
+    public async Task MessageTemplate_UnknownField_IsBadRequest()
+    {
+        var response = await AdminClient().PostAsJsonAsync("/message-templates", new
+        {
+            name = $"Template {Guid.NewGuid():N}",
+            metaTemplateId = "cobranca_teste",
+            language = "pt_BR",
+            parameters = new[] { "cliente.cpf" }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MessageTemplate_NullField_IsBadRequest()
+    {
+        var content = new StringContent(
+            $$"""{"name":"Template {{Guid.NewGuid():N}}","metaTemplateId":"cobranca_teste","language":"pt_BR","parameters":[null]}""",
+            System.Text.Encoding.UTF8, "application/json");
+        var response = await AdminClient().PostAsync("/message-templates", content);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MessageTemplate_FieldsCatalog_ReturnsEightFields()
+    {
+        var fields = await AdminClient().GetFromJsonAsync<string[]>("/message-templates/fields");
+        Assert.Equal(8, fields!.Length);
+        Assert.Contains("cliente.nome", fields);
+    }
+
+    [Fact]
+    public async Task ChargeCreate_ThreeInstallmentsOneRule_SchedulesOneMessagePerInstallment()
+    {
+        var (customerId, ruleId) = await SeedCustomerWithRuleAsync();
+        var firstDue = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30);
+
+        var chargeId = await CreateChargeAsync(customerId, firstDue, 3);
+
+        var messages = await MessagesForAsync(chargeId, ruleId);
+        Assert.Equal(3, messages.Count);
+        Assert.Equal(3, messages.Select(x => x.InstallmentId).Distinct().Count());
+        Assert.All(messages, x =>
+        {
+            Assert.Equal(EasyCob.Core.Modules.Messaging.MessageOrigin.Rule, x.Origin);
+            Assert.Equal(ruleId, x.CollectionRuleId);
+            Assert.NotNull(x.InstallmentId);
+        });
+    }
+
+    [Fact]
+    public async Task ChargeCreate_PastSchedule_IsNotCreated()
+    {
+        var (customerId, ruleId) = await SeedCustomerWithRuleAsync();
+        var yesterday = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1);
+
+        var chargeId = await CreateChargeAsync(customerId, yesterday, 2);
+
+        var messages = await MessagesForAsync(chargeId, ruleId);
+        using var scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = EasyCobApiFactory.FirstTenant;
+        var firstInstallmentId = await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().Installments
+            .Where(x => x.ChargeId == chargeId && x.Number == 1).Select(x => x.Id).SingleAsync();
+        Assert.DoesNotContain(messages, x => x.InstallmentId == firstInstallmentId);
+        Assert.Single(messages);
+    }
+
+    [Fact]
+    public async Task ChargeCreate_TenantTimeZone_SchedulesNineLocal()
+    {
+        // Tenant próprio: o fuso não depende da ordem dos testes que alteram tenants compartilhados.
+        var tenantId = Guid.NewGuid();
+        using (var scope = ScopeFor(tenantId))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            db.Tenants.Add(new Tenant { Id = tenantId, Name = "Fuso São Paulo", TimeZone = "America/Sao_Paulo" });
+            await db.SaveChangesAsync();
+        }
+        var (customerId, ruleId) = await SeedCustomerWithRuleAsync(tenantId);
+        var due = new DateOnly(DateTime.UtcNow.Year + 1, 1, 10);
+
+        var chargeId = await CreateChargeAsync(customerId, due, 3, tenantId);
+
+        var messages = await MessagesForAsync(chargeId, ruleId, tenantId);
+        Assert.Equal(3, messages.Count);
+        Guid firstInstallmentId;
+        using (var scope = ScopeFor(tenantId))
+        {
+            firstInstallmentId = await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().Installments
+                .Where(x => x.ChargeId == chargeId && x.Number == 1).Select(x => x.Id).SingleAsync();
+        }
+        var first = Assert.Single(messages, x => x.InstallmentId == firstInstallmentId);
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+        Assert.Equal(EasyCob.Core.Modules.Messaging.CollectionSchedule.ScheduledAt(due, -3, zone), first.ScheduledAt);
+        Assert.Equal(new DateTimeOffset(due.Year, 1, 7, 12, 0, 0, TimeSpan.Zero), first.ScheduledAt);
+    }
+
+    [Fact]
+    public async Task ChargeCreate_ContactWithOptOut_SchedulesToEligibleRecipient()
+    {
+        // Contato inconsistente (opt-in marcado e opt-out registrado) ordenado antes do elegível:
+        // a régua deve escolher o mesmo destinatário do envio manual (MessageRecipient).
+        Guid customerId, ruleId;
+        using (var scope = ScopeFor(EasyCobApiFactory.FirstTenant))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            await EnsureTimeZoneAsync(db, EasyCobApiFactory.FirstTenant, "America/Sao_Paulo");
+            var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Destinatário" };
+            db.Customers.Add(customer);
+            var revoked = new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511900000001", WhatsAppOptIn = true, OptOutAt = DateTimeOffset.UtcNow.AddDays(-1) };
+            var eligible = new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511900000002", WhatsAppOptIn = true };
+            // Mesma ordem de MessageRecipient (por Id): o contato revogado vem primeiro.
+            if (revoked.Id.CompareTo(eligible.Id) > 0) (revoked.Id, eligible.Id) = (eligible.Id, revoked.Id);
+            db.Contacts.AddRange(revoked, eligible);
+            var template = new EasyCob.Core.Modules.Messaging.MessageTemplate { Name = "lembrete", MetaTemplateId = "lembrete", Language = "pt_BR" };
+            db.MessageTemplates.Add(template);
+            var rule = new EasyCob.Core.Modules.Messaging.CollectionRule { Name = "D-3", MessageTemplateId = template.Id, DaysOffset = -3 };
+            db.CollectionRules.Add(rule);
+            await db.SaveChangesAsync();
+            (customerId, ruleId) = (customer.Id, rule.Id);
+        }
+
+        var chargeId = await CreateChargeAsync(customerId, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30), 2);
+
+        var messages = await MessagesForAsync(chargeId, ruleId);
+        Assert.Equal(2, messages.Count);
+        Assert.All(messages, x => Assert.Equal("5511900000002", x.Recipient));
+    }
+
+    private static async Task EnsureTimeZoneAsync(EasyCobDbContext db, Guid tenantId, string timeZone)
+    {
+        var tenant = await db.Tenants.SingleAsync(x => x.Id == tenantId);
+        tenant.TimeZone = timeZone;
+    }
+
+    private async Task<(Guid CustomerId, Guid RuleId)> SeedCustomerWithRuleAsync(Guid? tenantId = null)
+    {
+        using var scope = ScopeFor(tenantId ?? EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        // Os testes da régua dependem do fuso: fixa explicitamente em vez de herdar o estado compartilhado.
+        await EnsureTimeZoneAsync(db, tenantId ?? EasyCobApiFactory.FirstTenant, "America/Sao_Paulo");
+        var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Régua" };
+        db.Customers.Add(customer);
+        db.Contacts.Add(new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511999990000", WhatsAppOptIn = true });
+        var template = new EasyCob.Core.Modules.Messaging.MessageTemplate { Name = "lembrete", MetaTemplateId = "lembrete", Language = "pt_BR" };
+        db.MessageTemplates.Add(template);
+        var rule = new EasyCob.Core.Modules.Messaging.CollectionRule { Name = "D-3", MessageTemplateId = template.Id, DaysOffset = -3 };
+        db.CollectionRules.Add(rule);
+        await db.SaveChangesAsync();
+        return (customer.Id, rule.Id);
+    }
+
+    private async Task<Guid> CreateChargeAsync(Guid customerId, DateOnly firstDueDate, int installments, Guid? tenantId = null)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", (tenantId ?? EasyCobApiFactory.FirstTenant).ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Finance");
+        var response = await client.PostAsJsonAsync("/charges", new
+        {
+            customerId,
+            description = "Régua",
+            amount = 90m,
+            firstDueDate = firstDueDate.ToString("yyyy-MM-dd"),
+            installments
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+    }
+
+    private async Task<List<EasyCob.Core.Modules.Messaging.Message>> MessagesForAsync(Guid chargeId, Guid ruleId, Guid? tenantId = null)
+    {
+        using var scope = ScopeFor(tenantId ?? EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        return await db.Messages.Where(x => x.ChargeId == chargeId && x.CollectionRuleId == ruleId).ToListAsync();
+    }
+
+    [Fact]
+    public async Task ManualMessage_EligibleCharge_SchedulesNowWithManualOrigin()
+    {
+        var seed = await SeedManualAsync();
+        var before = DateTimeOffset.UtcNow;
+
+        var response = await ClientAs("Collector").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var id = (await response.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        var message = await db.Messages.SingleAsync(x => x.Id == id);
+        Assert.Equal(EasyCob.Core.Modules.Messaging.MessageOrigin.Manual, message.Origin);
+        Assert.Equal(EasyCob.Core.Modules.Messaging.MessageStatus.Pending, message.Status);
+        Assert.Equal(seed.ChargeId, message.ChargeId);
+        Assert.Equal(seed.Installments[0], message.InstallmentId);
+        Assert.Equal("5511988880000", message.Recipient);
+        Assert.True(message.ScheduledAt >= before.AddSeconds(-1) && message.ScheduledAt <= DateTimeOffset.UtcNow.AddSeconds(1));
+        Assert.True(await db.AuditEvents.AnyAsync(x => x.Action == "message.manual-sent" && x.EntityId == id.ToString()));
+    }
+
+    [Fact]
+    public async Task ManualMessage_RepeatedWithin24h_IsConflict()
+    {
+        var seed = await SeedManualAsync();
+        var client = ClientAs("Finance");
+        var body = new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId };
+
+        Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/messages/manual", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/messages/manual", body)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ManualMessage_SameIdempotencyKey_ReturnsSameMessage()
+    {
+        var seed = await SeedManualAsync();
+        var key = Guid.NewGuid().ToString("N");
+        var body = new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId };
+        async Task<HttpResponseMessage> Send()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/messages/manual") { Content = JsonContent.Create(body) };
+            request.Headers.Add("Idempotency-Key", key);
+            return await ClientAs("Admin").SendAsync(request);
+        }
+
+        var first = await Send();
+        var second = await Send();
+
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, second.StatusCode);
+        var firstId = (await first.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        Assert.Equal(firstId, (await second.Content.ReadFromJsonAsync<IdResponse>())!.Id);
+        using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
+        var verifyDb = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        Assert.Equal(1, await verifyDb.Messages.CountAsync(x => x.IdempotencyKey == key));
+        var messageId = firstId.ToString();
+        Assert.Equal(1, await verifyDb.AuditEvents.CountAsync(x => x.Action == "message.manual-sent" && x.EntityId == messageId));
+    }
+
+    [Fact]
+    public async Task ManualMessage_InstallmentFromOtherCharge_IsBadRequest()
+    {
+        var seed = await SeedManualAsync();
+        var other = await SeedManualAsync();
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual",
+            new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId, installmentId = other.Installments[0] });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("installmentId", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task ManualMessage_ContactWithoutOptIn_IsUnprocessable()
+    {
+        var seed = await SeedManualAsync(optIn: false);
+
+        var response = await ClientAs("Owner").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal("no-opt-in", (await response.Content.ReadFromJsonAsync<ReasonResponse>())!.Reason);
+    }
+
+    [Fact]
+    public async Task ManualMessage_LegacyChargeWithoutInstallments_IgnoresOtherCharges()
+    {
+        var first = await SeedManualAsync(legacy: true);
+        var second = await SeedManualAsync(legacy: true);
+        var client = ClientAs("Admin");
+
+        Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/messages/manual", new { chargeId = first.ChargeId, messageTemplateId = first.TemplateId })).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await client.PostAsJsonAsync("/messages/manual", new { chargeId = second.ChargeId, messageTemplateId = second.TemplateId })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/messages/manual", new { chargeId = first.ChargeId, messageTemplateId = first.TemplateId })).StatusCode);
+    }
+
+    [Fact]
+    public async Task ManualMessage_SentMoreThan24hAgo_IsAccepted()
+    {
+        var seed = await SeedManualAsync();
+        using (var scope = ScopeFor(EasyCobApiFactory.FirstTenant))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            db.Messages.Add(new EasyCob.Core.Modules.Messaging.Message
+            {
+                ConversationId = Guid.NewGuid(),
+                ChargeId = seed.ChargeId,
+                InstallmentId = seed.Installments[0],
+                MessageTemplateId = seed.TemplateId,
+                Recipient = "5511988880000",
+                Status = EasyCob.Core.Modules.Messaging.MessageStatus.Sent,
+                CreatedAt = DateTimeOffset.UtcNow.AddHours(-26),
+                SentAt = DateTimeOffset.UtcNow.AddHours(-25)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ManualMessage_FutureRulePending_IsAccepted()
+    {
+        var seed = await SeedManualAsync();
+        await AddRulePendingAsync(seed, DateTimeOffset.UtcNow.AddDays(5));
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ManualMessage_RulePendingWithin24h_IsConflict()
+    {
+        var seed = await SeedManualAsync();
+        await AddRulePendingAsync(seed, DateTimeOffset.UtcNow.AddHours(2));
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    private async Task AddRulePendingAsync((Guid ChargeId, Guid TemplateId, Guid[] Installments) seed, DateTimeOffset scheduledAt)
+    {
+        using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        db.Messages.Add(new EasyCob.Core.Modules.Messaging.Message
+        {
+            ConversationId = Guid.NewGuid(),
+            ChargeId = seed.ChargeId,
+            InstallmentId = seed.Installments[0],
+            CollectionRuleId = Guid.NewGuid(),
+            Origin = EasyCob.Core.Modules.Messaging.MessageOrigin.Rule,
+            MessageTemplateId = seed.TemplateId,
+            Recipient = "5511988880000",
+            ScheduledAt = scheduledAt
+        });
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task ManualMessage_ContactOptedOut_IsUnprocessable()
+    {
+        var seed = await SeedManualAsync(optedOut: true);
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal("opt-out", (await response.Content.ReadFromJsonAsync<ReasonResponse>())!.Reason);
+    }
+
+    [Fact]
+    public async Task ManualMessage_IdempotencyKeyTooLong_IsBadRequest()
+    {
+        var seed = await SeedManualAsync();
+        var request = new HttpRequestMessage(HttpMethod.Post, "/messages/manual")
+        {
+            Content = JsonContent.Create(new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId })
+        };
+        request.Headers.Add("Idempotency-Key", new string('k', 65));
+
+        var response = await ClientAs("Admin").SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ManualMessage_PaidInstallment_IsUnprocessable()
+    {
+        var seed = await SeedManualAsync(firstPaid: true);
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/manual",
+            new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId, installmentId = seed.Installments[0] });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal("installment-paid", (await response.Content.ReadFromJsonAsync<ReasonResponse>())!.Reason);
+    }
+
+    [Fact]
+    public async Task ManualMessage_Viewer_IsForbidden()
+    {
+        var seed = await SeedManualAsync();
+
+        var response = await ClientAs("Viewer").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MessagePreview_WithBodyPreview_ReturnsFilledText()
+    {
+        var seed = await SeedManualAsync(bodyPreview: "Olá {{1}}, parcela {{2}}.");
+
+        var response = await ClientAs("Collector").PostAsJsonAsync("/messages/preview", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var preview = (await response.Content.ReadFromJsonAsync<PreviewResponse>())!;
+        Assert.Equal(seed.Installments[0], preview.InstallmentId);
+        Assert.Equal("cliente.nome", preview.Parameters[0].Field);
+        Assert.Equal("Cliente Manual", preview.Parameters[0].Value);
+        Assert.Equal("1/3", preview.Parameters[1].Value);
+        Assert.Equal("Olá Cliente Manual, parcela 1/3.", preview.Text);
+        Assert.Null(preview.IneligibleReason);
+    }
+
+    public sealed record BulkItem(Guid ChargeId, string Result, string? Reason, Guid? MessageId);
+
+    [Fact]
+    public async Task BulkMessage_MixedCharges_ReportsPerCharge()
+    {
+        var a = await SeedManualAsync(overdue: true);
+        var b = await SeedManualAsync(overdue: true);
+        var c = await SeedManualAsync(overdue: true);
+        var noOptIn = await SeedManualAsync(optIn: false, overdue: true);
+        var before = DateTimeOffset.UtcNow;
+
+        var response = await ClientAs("Finance").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = a.TemplateId, chargeIds = new[] { a.ChargeId, noOptIn.ChargeId, b.ChargeId, c.ChargeId, a.ChargeId } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var items = (await response.Content.ReadFromJsonAsync<List<BulkItem>>())!;
+        Assert.Equal(4, items.Count);
+        var skipped = Assert.Single(items, x => x.Result == "skipped");
+        Assert.Equal(noOptIn.ChargeId, skipped.ChargeId);
+        Assert.Equal("no-opt-in", skipped.Reason);
+        var scheduled = items.Where(x => x.Result == "scheduled").ToList();
+        Assert.Equal(3, scheduled.Count);
+        using var scope = ScopeFor(EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        var ids = scheduled.Select(x => x.MessageId!.Value).ToList();
+        var messages = await db.Messages.Where(x => ids.Contains(x.Id)).OrderBy(x => x.ScheduledAt).ToListAsync();
+        Assert.Equal(3, messages.Count);
+        Assert.All(messages, m => Assert.Equal(EasyCob.Core.Modules.Messaging.MessageOrigin.Bulk, m.Origin));
+        Assert.True(messages[0].ScheduledAt >= before.AddSeconds(-1));
+        Assert.True(messages[1].ScheduledAt - messages[0].ScheduledAt >= TimeSpan.FromSeconds(2));
+        Assert.True(messages[2].ScheduledAt - messages[1].ScheduledAt >= TimeSpan.FromSeconds(2));
+        Assert.Equal(1, await db.AuditEvents.CountAsync(x => x.Action == "message.bulk-sent" && x.EntityId == a.TemplateId.ToString()));
+    }
+
+    [Fact]
+    public async Task BulkMessage_NonOverdueCharge_IsInvalid()
+    {
+        var open = await SeedManualAsync();
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = open.TemplateId, chargeIds = new[] { open.ChargeId, Guid.NewGuid() } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var items = (await response.Content.ReadFromJsonAsync<List<BulkItem>>())!;
+        Assert.Equal(2, items.Count);
+        Assert.All(items, x => Assert.Equal("invalid", x.Result));
+    }
+
+    [Fact]
+    public async Task BulkMessage_ChargeFromOtherTenant_IsInvalid()
+    {
+        var own = await SeedManualAsync(overdue: true);
+        // Tenant próprio: SecondTenant precisa continuar sem clientes (Customers_DifferentTenant_DoesNotLeak).
+        var otherTenant = Guid.NewGuid();
+        using (var tenantScope = ScopeFor(otherTenant))
+        {
+            var tenantDb = tenantScope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            tenantDb.Tenants.Add(new Tenant { Id = otherTenant, Name = "Outro tenant" });
+            await tenantDb.SaveChangesAsync();
+        }
+        var foreign = await SeedManualAsync(overdue: true, tenantId: otherTenant);
+
+        var response = await ClientAs("Admin").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = own.TemplateId, chargeIds = new[] { foreign.ChargeId } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var item = Assert.Single((await response.Content.ReadFromJsonAsync<List<BulkItem>>())!);
+        Assert.Equal("invalid", item.Result);
+        Assert.Null(item.MessageId);
+        using var scope = ScopeFor(otherTenant);
+        Assert.False(await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().Messages.AnyAsync(x => x.ChargeId == foreign.ChargeId));
+    }
+
+    [Fact]
+    public async Task BulkMessage_MoreThan200_IsBadRequest()
+    {
+        var seed = await SeedManualAsync(overdue: true);
+
+        var response = await ClientAs("Owner").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = seed.TemplateId, chargeIds = Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToArray() });
+        var empty = await ClientAs("Owner").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = seed.TemplateId, chargeIds = Array.Empty<Guid>() });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+    }
+
+    [Fact]
+    public async Task BulkMessage_Collector_IsForbidden()
+    {
+        var seed = await SeedManualAsync(overdue: true);
+
+        var response = await ClientAs("Collector").PostAsJsonAsync("/messages/bulk",
+            new { messageTemplateId = seed.TemplateId, chargeIds = new[] { seed.ChargeId } });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task BulkMessage_Repeated_SkipsAsDuplicate()
+    {
+        var seed = await SeedManualAsync(overdue: true);
+        var body = new { messageTemplateId = seed.TemplateId, chargeIds = new[] { seed.ChargeId } };
+
+        await ClientAs("Admin").PostAsJsonAsync("/messages/bulk", body);
+        var second = await (await ClientAs("Admin").PostAsJsonAsync("/messages/bulk", body)).Content.ReadFromJsonAsync<List<BulkItem>>();
+
+        var item = Assert.Single(second!);
+        Assert.Equal("skipped", item.Result);
+        Assert.Equal("duplicate", item.Reason);
+    }
+
+    [Fact]
+    public async Task Messages_List_IncludesInstallmentNumber()
+    {
+        var seed = await SeedManualAsync();
+        var created = await ClientAs("Admin").PostAsJsonAsync("/messages/manual",
+            new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId, installmentId = seed.Installments[1] });
+        var id = (await created.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+
+        var list = await ClientAs("Viewer").GetFromJsonAsync<System.Text.Json.JsonElement>("/messages");
+
+        var item = list.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal(2, item.GetProperty("installmentNumber").GetInt32());
+        Assert.Equal(3, item.GetProperty("installmentCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Messages_List_IncludesOriginAndTemplate()
+    {
+        var seed = await SeedManualAsync();
+        var created = await ClientAs("Admin").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+        var id = (await created.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        string templateName;
+        int templateVersion;
+        using (var scope = ScopeFor(EasyCobApiFactory.FirstTenant))
+        {
+            var template = await scope.ServiceProvider.GetRequiredService<EasyCobDbContext>().MessageTemplates.SingleAsync(x => x.Id == seed.TemplateId);
+            (templateName, templateVersion) = (template.Name, template.Version);
+        }
+
+        var list = await ClientAs("Viewer").GetFromJsonAsync<System.Text.Json.JsonElement>("/messages");
+
+        var item = list.EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == id);
+        Assert.Equal((int)EasyCob.Core.Modules.Messaging.MessageOrigin.Manual, item.GetProperty("origin").GetInt32());
+        Assert.Equal(seed.Installments[0], item.GetProperty("installmentId").GetGuid());
+        Assert.Equal(templateName, item.GetProperty("templateName").GetString());
+        Assert.Equal(templateVersion, item.GetProperty("templateVersion").GetInt32());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, item.GetProperty("cancelReason").ValueKind);
+        Assert.Equal(seed.ChargeId, item.GetProperty("chargeId").GetGuid());
+        Assert.Equal("Manual", item.GetProperty("chargeDescription").GetString());
+    }
+
+    private HttpClient ClientAs(string role)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", role);
+        return client;
+    }
+
+    private IServiceScope ScopeFor(Guid tenantId)
+    {
+        var scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenantId;
+        return scope;
+    }
+
+    private async Task<(Guid ChargeId, Guid TemplateId, Guid[] Installments)> SeedManualAsync(
+        bool optIn = true, string? bodyPreview = null, bool optedOut = false, bool legacy = false, bool firstPaid = false, bool overdue = false,
+        Guid? tenantId = null)
+    {
+        using var scope = ScopeFor(tenantId ?? EasyCobApiFactory.FirstTenant);
+        var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Cliente Manual" };
+        db.Customers.Add(customer);
+        db.Contacts.Add(new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511988880000", WhatsAppOptIn = optIn, OptOutAt = optedOut ? DateTimeOffset.UtcNow : null });
+        var charge = new EasyCob.Core.Modules.Billing.Charge { CustomerId = customer.Id, Description = "Manual", Amount = 300m, DueDate = new DateOnly(2027, 1, 10) };
+        if (overdue) charge.Status = EasyCob.Core.Modules.Billing.ChargeStatus.Overdue;
+        db.Charges.Add(charge);
+        var installments = legacy ? [] : EasyCob.Core.Modules.Billing.InstallmentSchedule.Create(charge.Id, charge.Amount, 3, charge.DueDate);
+        db.Installments.AddRange(installments);
+        if (firstPaid) db.Payments.Add(new EasyCob.Core.Modules.Billing.Payment { ChargeId = charge.Id, Amount = 100m, PaidAt = DateTimeOffset.UtcNow });
+        var template = new EasyCob.Core.Modules.Messaging.MessageTemplate
+        {
+            Name = "manual",
+            MetaTemplateId = "manual",
+            Language = "pt_BR",
+            Parameters = ["cliente.nome", "parcela.numero"],
+            BodyPreview = bodyPreview
+        };
+        db.MessageTemplates.Add(template);
+        await db.SaveChangesAsync();
+        return (charge.Id, template.Id, installments.OrderBy(x => x.Number).Select(x => x.Id).ToArray());
+    }
+
     [Fact]
     public async Task MessageResolve_AmbiguousDelivery_RequiresExternalIdAndPersistsSentState()
     {
@@ -355,6 +984,9 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     private sealed record ChargeStatusResponse(int Status, PaymentResponse[] Payments);
     private sealed record PaymentResponse(decimal Amount, DateTimeOffset PaidAt);
     private sealed record InstallmentResponse(decimal Amount);
+    private sealed record ReasonResponse(string Reason);
+    private sealed record PreviewParameter(string Field, string Value);
+    private sealed record PreviewResponse(Guid InstallmentId, PreviewParameter[] Parameters, string? Text, string? IneligibleReason);
     private sealed record MeResponse(Guid Id, string Email, string Role);
     private sealed record TenantResponse(Guid Id, string Name, string TimeZone, string Currency, string? WhatsAppPhoneNumberId);
 }

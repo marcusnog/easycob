@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { api } from "@/lib/api";
+import { api, apiResponse } from "@/lib/api";
 
 export type ActionState = { error?: string; ok?: string } | null;
 
@@ -9,10 +9,26 @@ export async function createTemplate(_previous: ActionState, formData: FormData)
   const name = String(formData.get("name") ?? "").trim();
   const metaTemplateId = String(formData.get("metaTemplateId") ?? "").trim();
   const language = String(formData.get("language") ?? "").trim();
+  const bodyPreview = String(formData.get("bodyPreview") ?? "").trim();
   if (!name || !metaTemplateId || !language) return { error: "Preencha todos os campos do template." };
+  let parameters: string[];
   try {
-    await api("/message-templates", { method: "POST", body: JSON.stringify({ name, metaTemplateId, language }) });
-  } catch { return { error: "Não foi possível criar o template. Verifique sua permissão e os dados." }; }
+    const parsed: unknown = JSON.parse(String(formData.get("parameters") ?? "[]"));
+    if (!Array.isArray(parsed) || parsed.some(item => typeof item !== "string")) throw new Error("invalid");
+    parameters = parsed;
+  } catch { return { error: "Lista de campos inválida. Atualize a página e tente novamente." }; }
+  let response: Response;
+  try {
+    response = await apiResponse("/message-templates", { method: "POST", body: JSON.stringify({ name, metaTemplateId, language, parameters, bodyPreview: bodyPreview || null }) });
+  } catch { return { error: "Não foi possível criar o template. Verifique sua conexão e tente novamente." }; }
+  if (!response.ok) {
+    if (response.status === 400) {
+      const problem = await response.json().catch(() => null) as { errors?: Record<string, string[]> } | null;
+      const message = Object.values(problem?.errors ?? {}).flat().join(" ");
+      if (message) return { error: message };
+    }
+    return { error: "Não foi possível criar o template. Verifique sua permissão e os dados." };
+  }
   revalidatePath("/messages");
   return { ok: "Nova versão do template criada." };
 }
