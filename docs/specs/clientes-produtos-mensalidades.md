@@ -15,3 +15,17 @@ Leituras exigem autenticação. Produtos são alterados por Owner, Admin ou Fina
 ## Migração e rollback
 
 A migração normaliza documentos existentes e falha integralmente se dois documentos da mesma empresa se tornarem iguais; concilie os dados antes de reaplicá-la. Ela cria as tabelas e políticas RLS, e adiciona o identificador de vínculo e competência à cobrança. O rollback remove essas tabelas e os identificadores de vínculo/competência das cobranças e não reconstitui a formatação anterior dos documentos; preserve backup antes de aplicá-lo.
+
+## Teste descartável em PostgreSQL
+
+Requer Docker com PostgreSQL 16 e SDK .NET 10. Em um ambiente isolado, crie uma instância temporária e execute o teste específico a partir da raiz do repositório. O banco indicado é alterado pelo teste, que aplica todas as migrations; nunca aponte para banco com dados reais. Os valores abaixo são credenciais descartáveis de exemplo.
+
+```powershell
+docker run --rm -d --name easycob-test-postgres -e POSTGRES_PASSWORD=synthetic-test -p 15432:5432 postgres:16
+$env:EASYCOB_TEST_POSTGRES='Host=localhost;Port=15432;Database=postgres;Username=postgres;Password=synthetic-test'
+dotnet test tests/integration/EasyCob.IntegrationTests.csproj --filter FullyQualifiedName~PostgresMonthlyTests
+docker stop easycob-test-postgres
+Remove-Item Env:EASYCOB_TEST_POSTGRES
+```
+
+Em Windows com Docker no WSL, os comandos `docker` podem ser executados via `wsl -d <distribuição> -- docker`; o teste .NET precisa alcançar a porta publicada. A variável também aceita o endereço acessível do host Docker. A suíte padrão ignora explicitamente esse teste quando a variável está ausente.

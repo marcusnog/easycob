@@ -119,14 +119,14 @@ internal static class SubscriptionEndpoints
         var month = new DateOnly(subscription.FirstDueDate.Year, subscription.FirstDueDate.Month, 1);
         var current = new DateOnly(today.Year, today.Month, 1);
         if (month < current) month = current;
-        while (month.Year < 9999)
+        while (true)
         {
             var due = DueDate(month, subscription.ReferenceDay);
             if (subscription.EndDate is not null && due >= subscription.EndDate) return null;
             if (due >= today && !emitted.Contains(month)) return due;
+            if (month.Year == 9999 && month.Month == 12) return null;
             month = month.AddMonths(1);
         }
-        return null;
     }
     private static bool Valid(ProductRequest r) => !string.IsNullOrWhiteSpace(r.Name) && r.DefaultPriceCents is > 0 and <= 999999999999999999 && r.Periodicity == "monthly";
     private static IResult Invalid(string key, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [key] = [message] });

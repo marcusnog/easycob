@@ -64,6 +64,14 @@ public sealed class PostgresMonthlyTests
         var summary = await client.GetFromJsonAsync<JsonElement>("/finance/summary");
         Assert.Equal(240m, summary.GetProperty("receivable").GetDecimal());
         Assert.Equal(2, await verify.Charges.CountAsync(x => x.SubscriptionId == subscriptionId));
+        var concurrent = await Task.WhenAll(
+            client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", new { competence = "2027-03" }),
+            client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/end", new { effectiveDate = "2027-03-31" }));
+        Assert.Equal(HttpStatusCode.NoContent, concurrent[1].StatusCode);
+        Assert.Contains(concurrent[0].StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.Conflict });
+        var afterEnd = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", new { competence = "2027-03" });
+        Assert.Equal(concurrent[0].StatusCode == HttpStatusCode.Created ? HttpStatusCode.OK : HttpStatusCode.Conflict, afterEnd.StatusCode);
+        Assert.InRange(await verify.Charges.CountAsync(x => x.SubscriptionId == subscriptionId && x.Competence == new DateOnly(2027, 3, 1)), 0, 1);
     }
 
     private sealed class PostgresFactory(string connection) : WebApplicationFactory<Program>

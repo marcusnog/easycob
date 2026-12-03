@@ -109,6 +109,22 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task Subscription_LastSupportedYear_ReturnsNextDueDate()
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Finance");
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Futuro", document = Guid.NewGuid().ToString("N") });
+        var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var product = await client.PostAsJsonAsync("/products", new { name = "Futuro", defaultPriceCents = 100, active = true, periodicity = "monthly" });
+        var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var subscription = await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 100, startDate = "9999-03-01", firstDueDate = "9999-03-31", referenceDay = 31 });
+        var subscriptionId = (await subscription.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var detail = await client.GetFromJsonAsync<JsonElement>($"/subscriptions/{subscriptionId}");
+        Assert.Equal("9999-03-31", detail.GetProperty("nextDueDate").GetString());
+    }
+
+    [Fact]
     public async Task SearchAndHistory_FilterBeforePagination_FindLaterRecords()
     {
         var tenantId = Guid.NewGuid();
