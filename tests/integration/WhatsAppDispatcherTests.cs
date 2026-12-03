@@ -170,6 +170,16 @@ public sealed class WhatsAppDispatcherTests
     }
 
     [Fact]
+    public async Task Prepare_LegacyMessageWithInactivePortfolio_Cancels()
+    {
+        var fixture = await Fixture.CreateAsync(parameters: [], withCharge: false, inactivePortfolio: true);
+        Assert.Null(await fixture.PrepareAsync());
+        var message = await fixture.LoadMessageAsync();
+        Assert.Equal(MessageStatus.Cancelled, message.Status);
+        Assert.Equal("portfolio-inactive", message.CancelReason);
+    }
+
+    [Fact]
     public async Task Prepare_SameTemplateSentWithin24h_CancelsWithDuplicate()
     {
         var fixture = await Fixture.CreateAsync(previousSentAt: Now.AddHours(-1));
@@ -305,6 +315,7 @@ public sealed class WhatsAppDispatcherTests
             ChargeStatus status = ChargeStatus.Open,
             bool archived = false,
             bool withCharge = true,
+            bool inactivePortfolio = false,
             string recipient = Phone,
             string timeZone = "America/Sao_Paulo",
             DateTimeOffset? previousSentAt = null,
@@ -322,6 +333,14 @@ public sealed class WhatsAppDispatcherTests
             var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
             db.Tenants.Add(tenant);
             var customer = new Customer { Name = "Maria", ArchivedAt = archived ? Now.AddDays(-2) : null };
+            if (inactivePortfolio)
+            {
+                var user = new User { ExternalId = "responsavel", Email = "test@example.com", Role = UserRole.Finance };
+                var portfolio = new Portfolio { Name = "Inativa", NormalizedName = "INATIVA", ResponsibleUserId = user.Id, Active = false };
+                db.Users.Add(user);
+                db.Portfolios.Add(portfolio);
+                customer.PortfolioId = portfolio.Id;
+            }
             db.Customers.Add(customer);
             var contact = new Contact { CustomerId = customer.Id, Phone = Phone, WhatsAppOptIn = true, ConsentAt = Now.AddDays(-30) };
             db.Contacts.Add(contact);
