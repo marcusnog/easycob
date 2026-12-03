@@ -9,22 +9,34 @@ import LifecycleForm from "./lifecycle-form";
 import { cents, type Product, type Subscription } from "@/lib/products";
 import { SubscriptionActions, SubscriptionForm } from "./subscription-forms";
 
-type Customer = { id: string; name: string; document?: string; createdAt: string };
+type Customer = { id: string; name: string; document?: string; portfolioId?: string | null; collectionIneligibleReason?: string | null; createdAt: string };
 type Contact = { id: string; phone?: string; email?: string; whatsAppOptIn: boolean; consentAt?: string; optOutAt?: string };
 type CustomerDetail = Customer & { contacts: Contact[] };
 type CurrentUser = { role: string };
 type Charge = { id: string; customerId: string; subscriptionId: string | null; description: string; amount: number; dueDate: string; status: number };
 
-export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ customer?: string; search?: string; page?: string; historySubscription?: string; historyPage?: string }> }) {
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ customer?: string; search?: string; page?: string; withoutPortfolio?: string; historySubscription?: string; historyPage?: string }> }) {
   const params = await searchParams;
   let customers: Customer[] = [];
   let currentUser: CurrentUser | null = null;
   let failed = false;
+  let portfolios: { id: string; name: string; active: boolean }[] = [];
+  let portfoliosFailed = false;
   const query = params.search?.trim();
+  const withoutPortfolio = params.withoutPortfolio === "true";
   const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
-  const pageLink = (n: number) => `/customers?${new URLSearchParams({ ...(query ? { search: query } : {}), page: String(n) })}`;
-  try { [customers, currentUser] = await Promise.all([api<Customer[]>(`/customers?${new URLSearchParams({ ...(query ? { search: query } : {}), page: String(page) })}`), api<CurrentUser>("/tenant/me")]); } catch { failed = true; }
+  const pageLink = (n: number) => `/customers?${new URLSearchParams({ ...(query ? { search: query } : {}), ...(withoutPortfolio ? { withoutPortfolio: "true" } : {}), page: String(n) })}`;
+  try { [customers, currentUser] = await Promise.all([api<Customer[]>(`/customers?${new URLSearchParams({ ...(query ? { search: query } : {}), ...(withoutPortfolio ? { withoutPortfolio: "true" } : {}), page: String(page) })}`), api<CurrentUser>("/tenant/me")]); } catch { failed = true; }
   const role = toRole(currentUser?.role);
+  if (canOperate(role)) {
+    try {
+      for (let portfolioPage = 1; ; portfolioPage++) {
+        const batch = await api<typeof portfolios>(`/portfolios?page=${portfolioPage}`);
+        portfolios.push(...batch);
+        if (batch.length < 50) break;
+      }
+    } catch { portfoliosFailed = true; }
+  }
   let selected: CustomerDetail | null = null;
   const products: Product[] = [];
   let subscriptions: Subscription[] = [];
@@ -65,8 +77,9 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           <h2 id="contact-title">Contatos — {selected.name}</h2>
           <Link className="btn btn-secondary" href="/customers">Fechar</Link>
         </div>
+        {selected.collectionIneligibleReason && <p className="muted">Não cobrável: {selected.collectionIneligibleReason}</p>}
         {canOperate(role) && <LifecycleForm customer={selected} role={role} />}
-        {canOperate(role) && <CustomerForm key={selected.id} customer={selected} />}
+        {canOperate(role) && (portfoliosFailed ? <p className="error" role="alert">Não foi possível carregar as carteiras.</p> : <CustomerForm key={selected.id} customer={selected} portfolios={portfolios} />)}
         <section aria-labelledby="subscriptions-title">
           <h2 id="subscriptions-title">Produtos contratados</h2>
           {subscriptionFailed ? <p className="error" role="alert">Não foi possível carregar os produtos contratados.</p> : <>
@@ -95,6 +108,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
               {selected.contacts.map(contact => <li key={contact.id}>
                 <span>{contact.phone || contact.email}</span>
                 {canOperate(role) && <form action={setConsent.bind(null, selected.id, contact.id, !contact.whatsAppOptIn)}>
+                  <label>{contact.whatsAppOptIn ? "Motivo da revogação" : "Origem do consentimento"}<input name={contact.whatsAppOptIn ? "reason" : "source"} maxLength={200} required /></label>
                   <button className={`btn ${contact.whatsAppOptIn ? "btn-secondary" : "btn-primary"}`} type="submit">
                     {contact.whatsAppOptIn ? "Revogar WhatsApp" : "Autorizar WhatsApp"}
                   </button>
@@ -105,7 +119,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
         </div>
       </section>}
       <div className="grid split">
-        {canOperate(role) ? <CustomerForm /> : <p className="muted">Seu perfil permite consultar clientes.</p>}
+        {canOperate(role) ? (portfoliosFailed ? <p className="error" role="alert">Não foi possível carregar as carteiras.</p> : <CustomerForm portfolios={portfolios} />) : <p className="muted">Seu perfil permite consultar clientes.</p>}
         <section className="card table-wrap" aria-labelledby="customer-list">
           <div className="table-card-header">
             <h2 id="customer-list">Clientes cadastrados</h2>
@@ -115,6 +129,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
             <label>Buscar por nome ou documento
               <input name="search" defaultValue={query} placeholder="Digite para buscar" />
             </label>
+            <label className="check"><input type="checkbox" name="withoutPortfolio" value="true" defaultChecked={withoutPortfolio} /> Somente clientes sem carteira</label>
             <button className="btn btn-secondary" type="submit">Buscar</button>
           </form>
           {failed ? (
@@ -123,9 +138,9 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
             <p className="empty"><strong>Nenhum cliente cadastrado</strong>Cadastre um cliente ao lado para começar a emitir cobranças.</p>
           ) : (
             <table>
-              <thead><tr><th>Nome</th><th>Documento</th><th>Cadastro</th><th>Ações</th></tr></thead>
+              <thead><tr><th>Nome</th><th>Documento</th><th>Carteira</th><th>Situação de cobrança</th><th>Cadastro</th><th>Ações</th></tr></thead>
               <tbody>{customers.map(customer =>
-                  <tr key={customer.id}><td data-label="Nome">{customer.name}</td><td data-label="Documento">{customer.document || "—"}</td><td data-label="Cadastro">{new Date(customer.createdAt).toLocaleDateString("pt-BR")}</td><td data-label="Ações"><div className="actions"><Link className="btn btn-secondary" href={`/customers?customer=${customer.id}`}>Ver contatos</Link>{isAdmin(role) && <a className="btn btn-secondary" href={`/api/customers/${customer.id}/export`}>Exportar</a>}</div></td></tr>
+                  <tr key={customer.id}><td data-label="Nome">{customer.name}</td><td data-label="Documento">{customer.document || "—"}</td><td data-label="Carteira">{customer.portfolioId ? portfolios.find(portfolio => portfolio.id === customer.portfolioId)?.name ?? "—" : "Sem carteira"}</td><td data-label="Situação de cobrança">{customer.collectionIneligibleReason ? `Não cobrável: ${customer.collectionIneligibleReason}` : "—"}</td><td data-label="Cadastro">{new Date(customer.createdAt).toLocaleDateString("pt-BR")}</td><td data-label="Ações"><div className="actions"><Link className="btn btn-secondary" href={`/customers?customer=${customer.id}`}>Ver contatos</Link>{isAdmin(role) && <a className="btn btn-secondary" href={`/api/customers/${customer.id}/export`}>Exportar</a>}</div></td></tr>
               )}</tbody>
             </table>
           )}
