@@ -229,6 +229,11 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 - Backup restaurado em ambiente isolado e alarmes/runbooks exercitados.
 - Uso completo em viewport mobile e navegação por teclado.
 
+### Acompanhamento — frontend de clientes e mensalidades
+
+- Busca paginada, edição de clientes, catálogo e vínculos mensais foram exercitados em Chromium headless a 320 px com a API do commit `24a2822` e armazenamento InMemory isolado. O cenário Alfa cobriu conflito de documento, cliente além da primeira página, preço contratado, emissão repetida, reajuste do catálogo, encerramento e histórico filtrado. A busca foi exercitada por teclado; lint, tipos e build passaram no CI.
+- A integração depende do backend do PR 6 e sua migração. Permanecem pendentes a revisão completa de acessibilidade e permissões no navegador e a validação da interface com PostgreSQL real; o teste InMemory não comprova implantação ou piloto.
+
 ## 15. Pontos que exigem aprovação
 
 1. Aceitar monólito modular implantável como API + worker no MVP, mantendo fronteiras para microserviços futuros.
