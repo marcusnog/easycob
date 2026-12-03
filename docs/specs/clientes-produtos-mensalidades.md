@@ -24,8 +24,11 @@ Requer Docker com PostgreSQL 16 e SDK .NET 10. Em um ambiente isolado, crie uma 
 docker run --rm -d --name easycob-test-postgres -e POSTGRES_PASSWORD=synthetic-test -p 15432:5432 postgres:16
 $env:EASYCOB_TEST_POSTGRES='Host=localhost;Port=15432;Database=postgres;Username=postgres;Password=synthetic-test'
 dotnet test tests/integration/EasyCob.IntegrationTests.csproj --filter FullyQualifiedName~PostgresMonthlyTests
+Get-Content -Raw tests/integration/PostgresRlsSetup.sql | docker exec -i easycob-test-postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1
+Get-Content -Raw tests/integration/PostgresRlsApplication.sql | docker exec -i easycob-test-postgres psql -U easycob_rls_test -d postgres -v ON_ERROR_STOP=1
 docker stop easycob-test-postgres
 Remove-Item Env:EASYCOB_TEST_POSTGRES
 ```
 
 Em Windows com Docker no WSL, os comandos `docker` podem ser executados via `wsl -d <distribuição> -- docker`; o teste .NET precisa alcançar a porta publicada. A variável também aceita o endereço acessível do host Docker. A suíte padrão ignora explicitamente esse teste quando a variável está ausente.
+Os scripts RLS criam um papel de login sem superusuário ou BYPASSRLS e duas empresas sintéticas; devem ser executados uma vez no banco descartável depois das migrations. O segundo verifica leituras e bloqueio de escrita cruzada com `set_config` transacional para cada empresa.
