@@ -35,6 +35,8 @@ Quando o certificado e o realm responderem, execute `python3 bootstrap-owner.py 
 
 ## Atualização e verificação
 
+O ingress versionado encaminha somente `/webhooks/whatsapp` para a API, com TLS e limite na borda; a integração continua desativada até configurar segredos e destino autorizados. `ALERTS_FAILURE_URL` no `.env` da VPS é opcional e deve apontar para um receptor HTTPS controlado; o worker envia apenas IDs e código da falha terminal. A notificação é uma tentativa após a gravação da falha, sem fila durável de alertas: se o receptor falhar ou o processo cair, o log registra o erro, mas não garante entrega; monitoramento e repetição operacional ainda precisam ser configurados.
+
 Construa as três imagens com uma nova tag, instale os arquivos de configuração correspondentes e atualize `IMAGE_TAG` no `.env`. Execute `docker compose up -d`. O serviço `migrate` deve sair com código zero antes da inicialização da API e do worker. A importação inicial do realm preserva um realm já existente. Atualize o realm existente pela API administrativa quando uma revisão alterar mapeamentos ou callbacks.
 
 ```bash

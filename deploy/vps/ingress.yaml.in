@@ -38,6 +38,28 @@ ports: [{ name: http, protocol: TCP, port: 3001 }]
 apiVersion: v1
 kind: Service
 metadata:
+  name: api
+  namespace: easycob
+spec:
+  ports: [{ name: http, port: 8080 }]
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: api-vps
+  namespace: easycob
+  labels:
+    kubernetes.io/service-name: api
+    endpointslice.kubernetes.io/managed-by: easycob-deploy
+addressType: IPv4
+endpoints:
+  - addresses: ["${INGRESS_IP}"]
+    conditions: { ready: true }
+ports: [{ name: http, protocol: TCP, port: 8080 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: identity
   namespace: easycob
 spec:
@@ -86,6 +108,42 @@ spec:
             pathType: Prefix
             backend:
               service: { name: identity, port: { number: 8180 } }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: webhook
+  namespace: easycob
+  annotations:
+    cert-manager.io/issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: easycob-webhook-limit@kubernetescrd,easycob-webhook-host@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: ["${PUBLIC_HOST}"]
+      secretName: easycob-tls
+  rules:
+    - host: "${PUBLIC_HOST}"
+      http:
+        paths:
+          - path: /webhooks/whatsapp
+            pathType: Exact
+            backend:
+              service: { name: api, port: { number: 8080 } }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: webhook-limit, namespace: easycob }
+spec:
+  rateLimit: { average: 2, burst: 20 }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: { name: webhook-host, namespace: easycob }
+spec:
+  headers:
+    customRequestHeaders: { Host: api }
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware

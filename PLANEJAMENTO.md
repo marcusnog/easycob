@@ -219,6 +219,12 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 - Implantação (DAT-001): aplicar a migração `TemplateParametersAndMessageOrigin` → implantar o worker → implantar a API (worker junto ou antes da API). API nova com worker antigo enviaria templates com variáveis sem `components` (Meta 400, falha após 5 tentativas, sem reavaliar elegibilidade). Rollback: o `Down` mantém mensagens com `status = 6` (Cancelada), exibidas como estado desconhecido por interfaces anteriores. Ainda não executado em ambiente real.
 - Nota local: o Windows App Control da máquina de desenvolvimento bloqueia a DLL de teste compilada; os testes foram executados no WSL com a imagem do SDK .NET 10.
 
+### Acompanhamento — 02/12/2026 (Sprint 1, infraestrutura parcial)
+
+- Dispatcher: resposta HTTP com `Retry-After` posterga o próximo envio pelo maior prazo entre o cabeçalho e o backoff; falhas são registradas com identificadores e código, sem telefone ou conteúdo. Fora da janela aprovada, o envio retorna a pendente para a próxima abertura no fuso do tenant, incluindo domingos e feriados nacionais, sem consumir tentativa.
+- Testes locais selecionados de webhook e dispatcher: 30 aprovados, com respostas simuladas e banco InMemory; não demonstram concorrência real, retomada após interrupção, alertas operacionais ou evento da Meta. A geração recorrente de dívidas, régua por carteira e webchat/OTP ainda dependem dos respectivos modelos e integrações. Homologação real, credenciais, configuração segura de segredos e evidência sanitizada da Meta seguem pendentes; não houve implantação nesta entrega.
+- Infraestrutura adicional: o consumidor serializa transações por tenant antes de consultar a inbox e confirma a transação antes de remover a entrega da fila. PostgreSQL e ElasticMQ isolados receberam eventos duplicados concorrentes e repetidos com uma única atualização; o teste não mata o processo dentro da transação. O alerta HTTP opcional foi exercitado com receptor local, mas é de melhor esforço, sem garantia de reenvio; a rota HTTPS do webhook está versionada, sem validação na VPS, e webchat/OTP dependem do frontend e backend.
+
 ## 14. Critérios de aceite do MVP
 
 - Nenhum usuário consegue consultar ou alterar dados de outro tenant, inclusive por ID previsível.
