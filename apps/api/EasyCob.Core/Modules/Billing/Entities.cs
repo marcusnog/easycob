@@ -7,6 +7,8 @@ public sealed class Charge : ITenantEntity
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid TenantId { get; set; }
     public Guid CustomerId { get; set; }
+    public Guid? SubscriptionId { get; set; }
+    public DateOnly? Competence { get; set; }
     public required string Description { get; set; }
     public decimal Amount { get; set; }
     public DateOnly DueDate { get; set; }
@@ -48,3 +50,26 @@ public sealed class Payment : ITenantEntity
 }
 
 public enum ChargeStatus { Open, Overdue, PartiallyPaid, Paid, Cancelled }
+
+public sealed class Product : ITenantEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public required string Name { get; set; }
+    public string? Description { get; set; }
+    public long DefaultPriceCents { get; set; }
+    public bool Active { get; set; } = true;
+}
+
+public sealed class Subscription : ITenantEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public Guid CustomerId { get; set; }
+    public Guid ProductId { get; set; }
+    public long PriceCents { get; set; }
+    public DateOnly StartDate { get; set; }
+    public DateOnly FirstDueDate { get; set; }
+    public int ReferenceDay { get; set; }
+    public DateOnly? EndDate { get; set; }
+}

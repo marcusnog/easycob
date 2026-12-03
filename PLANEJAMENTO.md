@@ -219,6 +219,11 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 - Implantação (DAT-001): aplicar a migração `TemplateParametersAndMessageOrigin` → implantar o worker → implantar a API (worker junto ou antes da API). API nova com worker antigo enviaria templates com variáveis sem `components` (Meta 400, falha após 5 tentativas, sem reavaliar elegibilidade). Rollback: o `Down` mantém mensagens com `status = 6` (Cancelada), exibidas como estado desconhecido por interfaces anteriores. Ainda não executado em ambiente real.
 - Nota local: o Windows App Control da máquina de desenvolvimento bloqueia a DLL de teste compilada; os testes foram executados no WSL com a imagem do SDK .NET 10.
 
+### Acompanhamento — 02/12/2026
+
+- Entrega de clientes, catálogo mensal, vínculos e emissão manual por competência: contrato em [clientes-produtos-mensalidades.md](docs/specs/clientes-produtos-mensalidades.md). O preço contratado é preservado, sem pró-rata; encerramentos preservam cobranças já emitidas.
+- Testes locais: arquitetura 2/2 e integração 97/97 no provedor InMemory; a verificação específica de PostgreSQL é separada e depende de `EASYCOB_TEST_POSTGRES`. Deploy, conciliação de eventuais documentos já duplicados após normalização e aceite do piloto permanecem pendentes.
+
 ## 14. Critérios de aceite do MVP
 
 - Nenhum usuário consegue consultar ou alterar dados de outro tenant, inclusive por ID previsível.

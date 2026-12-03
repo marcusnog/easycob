@@ -174,6 +174,7 @@ app.MapGet("/health/ready", async (EasyCobDbContext db, CancellationToken ct) =>
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).DisableRateLimiting();
 app.MapCustomers();
 app.MapBilling();
+app.MapSubscriptions();
 app.MapMessaging();
 app.MapTenancy();
 if (whatsAppEnabled) app.MapWhatsAppWebhook();

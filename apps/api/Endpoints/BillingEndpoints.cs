@@ -13,12 +13,14 @@ internal static class BillingEndpoints
     public static void MapBilling(this WebApplication app)
     {
         var group = app.MapGroup("/charges").RequireAuthorization();
-        group.MapGet("/", async (ChargeStatus? status, int? page, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapGet("/", async (ChargeStatus? status, Guid? customerId, Guid? subscriptionId, int? page, EasyCobDbContext db, CancellationToken ct) =>
         {
             var query = db.Charges.AsQueryable();
             if (status.HasValue) query = query.Where(x => x.Status == status);
-            return await query.OrderBy(x => x.DueDate).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
-                .Select(x => new { x.Id, x.CustomerId, x.Description, x.Amount, x.DueDate, x.Status }).ToListAsync(ct);
+            if (customerId.HasValue) query = query.Where(x => x.CustomerId == customerId);
+            if (subscriptionId.HasValue) query = query.Where(x => x.SubscriptionId == subscriptionId);
+            return await query.OrderBy(x => x.DueDate).ThenBy(x => x.Id).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
+                .Select(x => new { x.Id, x.CustomerId, x.SubscriptionId, x.Description, x.Amount, x.DueDate, x.Status }).ToListAsync(ct);
         });
 
         group.MapGet("/{id:guid}", async (Guid id, EasyCobDbContext db, CancellationToken ct) =>
@@ -27,6 +29,8 @@ internal static class BillingEndpoints
             {
                 x.Id,
                 x.CustomerId,
+                x.SubscriptionId,
+                x.Competence,
                 x.Description,
                 x.Amount,
                 x.DueDate,
@@ -54,46 +58,7 @@ internal static class BillingEndpoints
                 Amount = roundedAmount,
                 DueDate = request.FirstDueDate
             };
-            db.Charges.Add(charge);
-            var installments = InstallmentSchedule.Create(charge.Id, charge.Amount, request.Installments, request.FirstDueDate);
-            db.Installments.AddRange(installments);
-            // Mesmo destinatário do envio manual: contato com opt-in, telefone e sem opt-out, em ordem estável.
-            var (phone, _) = await MessageRecipient.ResolveAsync(db, tenant.TenantId, request.CustomerId, ct);
-            if (phone is not null)
-            {
-                var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == request.CustomerId, ct);
-                if (conversation is null)
-                {
-                    conversation = new Conversation { CustomerId = request.CustomerId, LastMessageAt = DateTimeOffset.UtcNow };
-                    db.Conversations.Add(conversation);
-                }
-                var rules = await db.CollectionRules.Where(x => x.Active).ToListAsync(ct);
-                var timeZoneId = await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
-                var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-                var now = DateTimeOffset.UtcNow;
-                foreach (var installment in installments)
-                {
-                    foreach (var rule in rules)
-                    {
-                        var scheduledAt = CollectionSchedule.ScheduledAt(installment.DueDate, rule.DaysOffset, zone);
-                        if (scheduledAt <= now) continue;
-                        db.Messages.Add(new Message
-                        {
-                            ConversationId = conversation.Id,
-                            ChargeId = charge.Id,
-                            InstallmentId = installment.Id,
-                            CollectionRuleId = rule.Id,
-                            Origin = MessageOrigin.Rule,
-                            MessageTemplateId = rule.MessageTemplateId,
-                            Recipient = phone,
-                            ScheduledAt = scheduledAt
-                        });
-                    }
-                }
-            }
-            AddEvent(db, "billing.charge-created.v1", new { charge.Id, charge.CustomerId, charge.Amount, charge.DueDate });
-            db.Audit(http.User, "charge.created", nameof(Charge), charge.Id);
-            await db.SaveChangesAsync(ct);
+            await PersistChargeAsync(charge, request.Installments, http, tenant, db, ct);
             return Results.Created($"/charges/{charge.Id}", new { charge.Id });
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
 
@@ -130,6 +95,50 @@ internal static class BillingEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance"));
+    }
+
+    internal static async Task PersistChargeAsync(Charge charge, int installmentCount, HttpContext http, EasyCob.Core.Tenancy.TenantContext tenant, EasyCobDbContext db, CancellationToken ct)
+    {
+        db.Charges.Add(charge);
+        var installments = InstallmentSchedule.Create(charge.Id, charge.Amount, installmentCount, charge.DueDate);
+        db.Installments.AddRange(installments);
+        // Mesmo destinatário do envio manual: contato com opt-in, telefone e sem opt-out, em ordem estável.
+        var (phone, _) = await MessageRecipient.ResolveAsync(db, tenant.TenantId, charge.CustomerId, ct);
+        if (phone is not null)
+        {
+            var conversation = await db.Conversations.FirstOrDefaultAsync(x => x.CustomerId == charge.CustomerId, ct);
+            if (conversation is null)
+            {
+                conversation = new Conversation { CustomerId = charge.CustomerId, LastMessageAt = DateTimeOffset.UtcNow };
+                db.Conversations.Add(conversation);
+            }
+            var rules = await db.CollectionRules.Where(x => x.Active).ToListAsync(ct);
+            var timeZoneId = await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var installment in installments)
+            {
+                foreach (var rule in rules)
+                {
+                    var scheduledAt = CollectionSchedule.ScheduledAt(installment.DueDate, rule.DaysOffset, zone);
+                    if (scheduledAt <= now) continue;
+                    db.Messages.Add(new Message
+                    {
+                        ConversationId = conversation.Id,
+                        ChargeId = charge.Id,
+                        InstallmentId = installment.Id,
+                        CollectionRuleId = rule.Id,
+                        Origin = MessageOrigin.Rule,
+                        MessageTemplateId = rule.MessageTemplateId,
+                        Recipient = phone,
+                        ScheduledAt = scheduledAt
+                    });
+                }
+            }
+        }
+        AddEvent(db, "billing.charge-created.v1", new { charge.Id, charge.CustomerId, charge.Amount, charge.DueDate });
+        db.Audit(http.User, "charge.created", nameof(Charge), charge.Id);
+        await db.SaveChangesAsync(ct);
     }
 
     private static void AddEvent(EasyCobDbContext db, string type, object payload) =>

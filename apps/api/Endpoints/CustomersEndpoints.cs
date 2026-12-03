@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using CsvHelper;
 using CsvHelper.Configuration;
 using System.Globalization;
+using Npgsql;
 
 namespace EasyCob.Api.Endpoints;
 
@@ -18,8 +19,14 @@ internal static class CustomersEndpoints
         {
             var query = db.Customers.Where(x => x.ArchivedAt == null);
             if (!string.IsNullOrWhiteSpace(search))
-                query = query.Where(x => EF.Functions.ILike(x.Name, $"%{search.Trim()}%") || x.Document == search.Trim());
-            return await query.OrderBy(x => x.Name).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
+            {
+                var term = search.Trim();
+                var document = NormalizeDocument(term);
+                query = db.Database.IsNpgsql()
+                    ? query.Where(x => EF.Functions.ILike(x.Name, $"%{term}%") || (document != null && x.Document != null && x.Document.Contains(document)))
+                    : query.Where(x => x.Name.ToLower().Contains(term.ToLower()) || (document != null && x.Document != null && x.Document.Contains(document)));
+            }
+            return await query.OrderBy(x => x.Name).ThenBy(x => x.Id).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
                 .Select(x => new { x.Id, x.Name, x.Document, x.CreatedAt }).ToListAsync(ct);
         });
 
@@ -34,14 +41,15 @@ internal static class CustomersEndpoints
         group.MapPost("/", async (CustomerRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name)) return Invalid("name", "Nome é obrigatório.");
-            var document = EmptyToNull(request.Document);
+            var document = NormalizeDocument(request.Document);
             if (document is not null && await db.Customers.AnyAsync(x => x.Document == document, ct))
                 return Results.Conflict(new { error = "Já existe cliente com este documento." });
 
             var customer = new Customer { Name = request.Name.Trim(), Document = document };
             db.Customers.Add(customer);
             db.Audit(http.User, "customer.created", nameof(Customer), customer.Id);
-            await db.SaveChangesAsync(ct);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException e) when (IsDuplicateDocument(e)) { return DocumentConflict(); }
             return Results.Created($"/customers/{customer.Id}", new { customer.Id });
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
 
@@ -50,13 +58,14 @@ internal static class CustomersEndpoints
             if (string.IsNullOrWhiteSpace(request.Name)) return Invalid("name", "Nome é obrigatório.");
             var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id && x.ArchivedAt == null, ct);
             if (customer is null) return Results.NotFound();
-            var document = EmptyToNull(request.Document);
+            var document = NormalizeDocument(request.Document);
             if (document is not null && await db.Customers.AnyAsync(x => x.Id != id && x.Document == document, ct))
                 return Results.Conflict(new { error = "Já existe cliente com este documento." });
             customer.Name = request.Name.Trim();
             customer.Document = document;
             db.Audit(http.User, "customer.updated", nameof(Customer), id);
-            await db.SaveChangesAsync(ct);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException e) when (IsDuplicateDocument(e)) { return DocumentConflict(); }
             return Results.NoContent();
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
 
@@ -124,7 +133,7 @@ internal static class CustomersEndpoints
                 await foreach (var row in csv.GetRecordsAsync<CustomerCsvRow>(ct))
                 {
                     if (string.IsNullOrWhiteSpace(row.Name)) return Invalid("csv", $"Nome ausente na linha {csv.Parser.Row}.");
-                    var document = EmptyToNull(row.Document);
+                    var document = NormalizeDocument(row.Document);
                     if (document is not null && !existing.Add(document)) { skipped++; continue; }
                     var customer = new Customer { Name = row.Name.Trim(), Document = document };
                     db.Customers.Add(customer);
@@ -146,7 +155,8 @@ internal static class CustomersEndpoints
             }
             catch (CsvHelperException) { return Invalid("csv", "CSV inválido; confira cabeçalhos e tipos dos campos."); }
             db.Audit(http.User, "customers.imported", nameof(Customer), Guid.Empty);
-            await db.SaveChangesAsync(ct);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException e) when (IsDuplicateDocument(e)) { return DocumentConflict(); }
             return Results.Ok(new { created, skipped });
         }).DisableAntiforgery().RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance"));
 
@@ -195,6 +205,15 @@ internal static class CustomersEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin"));
     }
 
+    private static string? NormalizeDocument(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = new string(value.Where(char.IsAsciiLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+        return normalized.Length == 0 ? null : normalized;
+    }
+    private static bool IsDuplicateDocument(DbUpdateException e) => e.InnerException is PostgresException
+    { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_customers_tenant_id_document" };
+    private static IResult DocumentConflict() => Results.Conflict(new { error = "Já existe cliente com este documento." });
     private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string? NormalizePhone(string? value)
     {
