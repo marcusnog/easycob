@@ -222,7 +222,7 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 ### Acompanhamento — 02/12/2026
 
 - Entrega de clientes, catálogo mensal, vínculos e emissão manual por competência: contrato em [clientes-produtos-mensalidades.md](docs/specs/clientes-produtos-mensalidades.md). O preço contratado é preservado, sem pró-rata; encerramentos preservam cobranças já emitidas.
-- Testes locais: arquitetura 2/2 e integração 97/97 no provedor InMemory. Em PostgreSQL 16 isolado, o teste com `EASYCOB_TEST_POSTGRES` validou cadastros concorrentes normalizados, quatro confirmações concorrentes, repetição após perda simulada da resposta, parcela, outbox e saldo financeiro. Deploy, conciliação de eventuais documentos já duplicados após normalização e aceite do piloto permanecem pendentes.
+- Testes locais: arquitetura 2/2 e integração 97/97 no provedor InMemory. Em PostgreSQL 16 isolado, o teste com `EASYCOB_TEST_POSTGRES` validou cadastros concorrentes normalizados, quatro confirmações concorrentes, repetição após perda simulada da resposta, parcela, outbox e saldo financeiro. Um papel de aplicação sem superusuário, propriedade ou BYPASSRLS também confirmou leitura própria e bloqueio entre duas empresas para clientes, produtos, vínculos e cobranças. Deploy, conciliação de eventuais documentos já duplicados após normalização e aceite do piloto permanecem pendentes.
 
 ## 14. Critérios de aceite do MVP
 

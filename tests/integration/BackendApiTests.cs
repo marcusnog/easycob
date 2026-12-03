@@ -76,6 +76,54 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Empty((await other.GetFromJsonAsync<JsonElement[]>($"/charges?customerId={customerId}&subscriptionId={subscriptionId}"))!);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MonthlyCharge_ArchivedOrAnonymizedCustomer_DoesNotCreateNewCharge(bool anonymize)
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Owner");
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Cliente arquivado", document = Guid.NewGuid().ToString("N") });
+        var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var product = await client.PostAsJsonAsync("/products", new { name = "Produto", defaultPriceCents = 12000, active = true, periodicity = "monthly" });
+        var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var subscription = await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 12000, startDate = "2027-01-01", firstDueDate = "2027-01-31", referenceDay = 31 });
+        var subscriptionId = (await subscription.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var january = new { competence = "2027-01" };
+        var first = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        var chargeId = (await first.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        if (!anonymize)
+            Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/customers/{customerId}")).StatusCode);
+        else
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/charges/{chargeId}/cancel", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/customers/{customerId}/anonymize", null)).StatusCode);
+        }
+        var february = new { competence = "2027-02" };
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges/preview", february)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", february)).StatusCode);
+        var repeat = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+        Assert.Equal(chargeId, (await repeat.Content.ReadFromJsonAsync<IdResponse>())!.Id);
+    }
+
+    [Fact]
+    public async Task Subscription_LastSupportedYear_ReturnsNextDueDate()
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Finance");
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Futuro", document = Guid.NewGuid().ToString("N") });
+        var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var product = await client.PostAsJsonAsync("/products", new { name = "Futuro", defaultPriceCents = 100, active = true, periodicity = "monthly" });
+        var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var subscription = await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 100, startDate = "9999-03-01", firstDueDate = "9999-03-31", referenceDay = 31 });
+        var subscriptionId = (await subscription.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var detail = await client.GetFromJsonAsync<JsonElement>($"/subscriptions/{subscriptionId}");
+        Assert.Equal("9999-03-31", detail.GetProperty("nextDueDate").GetString());
+    }
+
     [Fact]
     public async Task SearchAndHistory_FilterBeforePagination_FindLaterRecords()
     {

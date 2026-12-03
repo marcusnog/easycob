@@ -98,8 +98,11 @@ internal static class SubscriptionEndpoints
         await Lock(db, tenant.TenantId, $"subscription:{id}", ct);
         var subscription = await db.Subscriptions.SingleOrDefaultAsync(x => x.Id == id, ct);
         if (subscription is null) return Results.NotFound();
+        await Lock(db, tenant.TenantId, $"customer:{subscription.CustomerId}", ct);
         var existing = await db.Charges.SingleOrDefaultAsync(x => x.SubscriptionId == id && x.Competence == month, ct);
         if (existing is not null) return Results.Ok(new { existing.Id, Competence = request.Competence, PriceCents = subscription.PriceCents, existing.DueDate });
+        if (!await db.Customers.AnyAsync(x => x.Id == subscription.CustomerId && x.ArchivedAt == null, ct))
+            return Results.Conflict(new { error = "Cliente arquivado ou anonimizado." });
         var firstMonth = new DateOnly(subscription.FirstDueDate.Year, subscription.FirstDueDate.Month, 1);
         var dueDate = DueDate(month, subscription.ReferenceDay);
         if (month < firstMonth || (subscription.EndDate is not null && dueDate >= subscription.EndDate)) return Results.Conflict(new { error = "Competência fora da vigência do vínculo." });
@@ -116,18 +119,18 @@ internal static class SubscriptionEndpoints
         var month = new DateOnly(subscription.FirstDueDate.Year, subscription.FirstDueDate.Month, 1);
         var current = new DateOnly(today.Year, today.Month, 1);
         if (month < current) month = current;
-        while (month.Year < 9999)
+        while (true)
         {
             var due = DueDate(month, subscription.ReferenceDay);
             if (subscription.EndDate is not null && due >= subscription.EndDate) return null;
             if (due >= today && !emitted.Contains(month)) return due;
+            if (month.Year == 9999 && month.Month == 12) return null;
             month = month.AddMonths(1);
         }
-        return null;
     }
     private static bool Valid(ProductRequest r) => !string.IsNullOrWhiteSpace(r.Name) && r.DefaultPriceCents is > 0 and <= 999999999999999999 && r.Periodicity == "monthly";
     private static IResult Invalid(string key, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [key] = [message] });
-    private static async Task Lock(EasyCobDbContext db, Guid tenantId, string key, CancellationToken ct)
+    internal static async Task Lock(EasyCobDbContext db, Guid tenantId, string key, CancellationToken ct)
     {
         if (db.Database.IsNpgsql()) await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({$"{tenantId}|{key}"}, 0))", ct);
     }
