@@ -35,7 +35,7 @@ public sealed class OutboxPublisher(
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var messages = await db.OutboxMessages
-            .FromSqlRaw("SELECT * FROM outbox_messages WHERE published_at IS NULL ORDER BY occurred_at FOR UPDATE SKIP LOCKED LIMIT 10")
+            .FromSqlRaw("SELECT * FROM outbox_messages WHERE published_at IS NULL AND type NOT IN ('messaging.failure-alert.v1', 'messaging.failure-alert.rejected.v1') ORDER BY occurred_at FOR UPDATE SKIP LOCKED LIMIT 10")
             .IgnoreQueryFilters()
             .ToListAsync(cancellationToken);
 

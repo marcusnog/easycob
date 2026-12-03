@@ -2,7 +2,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using EasyCob.Core.Composition;
 using EasyCob.Core.Data;
+using EasyCob.Core.Modules.Audit;
 using EasyCob.Core.Modules.Messaging;
+using EasyCob.Core.Tenancy;
 using Microsoft.EntityFrameworkCore;
 
 namespace EasyCob.Worker;
@@ -51,7 +53,7 @@ public sealed class WhatsAppDispatcher(
         return message;
     }
 
-    public async Task Send(Message claimed, CancellationToken ct)
+    public async Task Send(Message claimed, CancellationToken ct, DateTimeOffset? currentTime = null)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
@@ -62,13 +64,26 @@ public sealed class WhatsAppDispatcher(
         try
         {
             message = await db.Messages.IgnoreQueryFilters().SingleAsync(x => x.Id == claimed.Id, ct);
-            var prepared = await PrepareAsync(db, message, DateTimeOffset.UtcNow, ct);
+            var now = currentTime ?? DateTimeOffset.UtcNow;
+            var prepared = await PrepareAsync(db, message, now, ct);
             if (prepared is null)
             {
+                if (message.Status == MessageStatus.Failed) EnqueueAlert(scope.ServiceProvider, db, message);
                 await db.SaveChangesAsync(ct);
                 // MSG-011: apenas IDs e códigos, nunca telefone ou valores renderizados.
                 logger.LogInformation("Mensagem {MessageId} do tenant {TenantId} não enviada: {Status} ({Reason})",
                     message.Id, message.TenantId, message.Status, message.CancelReason ?? message.FailureCode);
+                return;
+            }
+
+            var zoneId = await db.Tenants.Where(x => x.Id == message.TenantId).Select(x => x.TimeZone).SingleAsync(ct);
+            var nextOpening = BusinessHours.NextOpening(now, TimeZoneInfo.FindSystemTimeZoneById(zoneId));
+            if (nextOpening > now)
+            {
+                message.Status = MessageStatus.Pending;
+                message.ScheduledAt = nextOpening;
+                message.Attempts--;
+                await db.SaveChangesAsync(ct);
                 return;
             }
 
@@ -78,6 +93,7 @@ public sealed class WhatsAppDispatcher(
             {
                 message.Status = MessageStatus.Failed;
                 message.FailureCode = "phone-number-id-not-configured";
+                EnqueueAlert(scope.ServiceProvider, db, message);
                 await db.SaveChangesAsync(ct);
                 return;
             }
@@ -106,9 +122,23 @@ public sealed class WhatsAppDispatcher(
         {
             message.FailureCode = $"meta-{(int)response.StatusCode}";
             message.Status = message.Attempts >= 5 ? MessageStatus.Failed : MessageStatus.Pending;
-            message.ScheduledAt = DateTimeOffset.UtcNow.AddMinutes(Math.Pow(2, message.Attempts));
+            var now = currentTime ?? DateTimeOffset.UtcNow;
+            var retryAt = response.Headers.RetryAfter?.Date ??
+                (response.Headers.RetryAfter?.Delta is { } delay ? now.Add(delay) : now);
+            message.ScheduledAt = retryAt > now.AddMinutes(Math.Pow(2, message.Attempts))
+                ? retryAt : now.AddMinutes(Math.Pow(2, message.Attempts));
+            logger.Log(message.Status == MessageStatus.Failed ? LogLevel.Error : LogLevel.Warning,
+                "Falha no envio da mensagem {MessageId} do tenant {TenantId}: {FailureCode}, status {Status}",
+                message.Id, message.TenantId, message.FailureCode, message.Status);
         }
+        if (message.Status == MessageStatus.Failed) EnqueueAlert(scope.ServiceProvider, db, message);
         await db.SaveChangesAsync(ct);
+    }
+
+    private static void EnqueueAlert(IServiceProvider services, EasyCobDbContext db, Message message)
+    {
+        services.GetRequiredService<TenantContext>().TenantId = message.TenantId;
+        db.OutboxMessages.Add(new OutboxMessage { Type = "messaging.failure-alert.v1", Payload = JsonSerializer.Serialize(new { messageId = message.Id, tenantId = message.TenantId, code = message.FailureCode }) });
     }
 
     private async Task RecordPrepareErrorAsync(Guid messageId, Exception exception, CancellationToken ct)
@@ -120,6 +150,7 @@ public sealed class WhatsAppDispatcher(
         message.FailureCode = "prepare-error";
         message.Status = message.Attempts >= 5 ? MessageStatus.Failed : MessageStatus.Pending;
         message.ScheduledAt = DateTimeOffset.UtcNow.AddMinutes(Math.Pow(2, message.Attempts));
+        if (message.Status == MessageStatus.Failed) EnqueueAlert(scope.ServiceProvider, db, message);
         await db.SaveChangesAsync(ct);
         // MSG-011: apenas IDs e o tipo da exceção (a mensagem da exceção pode conter dados).
         logger.LogWarning("Falha antes do envio da mensagem {MessageId} do tenant {TenantId} ({ExceptionType}); status {Status}",

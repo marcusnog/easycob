@@ -26,8 +26,20 @@ builder.Services.AddHostedService(sp => new OutboxPublisher(
     queueUrl));
 if (whatsAppEnabled)
 {
+    var alertUrl = builder.Configuration["Alerts:FailureUrl"];
+    var alertSecret = builder.Configuration["Alerts:Secret"];
+    if (!string.IsNullOrWhiteSpace(alertUrl) && (!Uri.TryCreate(alertUrl, UriKind.Absolute, out var alertUri) ||
+        (alertUri.Scheme != Uri.UriSchemeHttps && !(builder.Environment.IsDevelopment() && alertUri.IsLoopback && alertUri.Scheme == Uri.UriSchemeHttp))))
+        throw new InvalidOperationException("Alerts:FailureUrl deve usar HTTPS (HTTP local apenas em Development).");
+    if (!string.IsNullOrWhiteSpace(alertUrl) && (string.IsNullOrWhiteSpace(alertSecret) || alertSecret.Contains("CHANGE_ME", StringComparison.Ordinal)))
+        throw new InvalidOperationException("Alerts:Secret não configurado.");
     var whatsAppToken = builder.Configuration["WhatsApp:AccessToken"]
         ?? throw new InvalidOperationException("WhatsApp:AccessToken não configurado.");
+    builder.Services.AddHttpClient("alerts", client => client.Timeout = TimeSpan.FromSeconds(5))
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    if (!string.IsNullOrWhiteSpace(alertUrl))
+        builder.Services.AddHostedService(sp => new FailureAlertPublisher(sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<ILogger<FailureAlertPublisher>>(), alertUrl, alertSecret!));
     builder.Services.AddHttpClient("whatsapp", client =>
     {
         client.BaseAddress = new Uri("https://graph.facebook.com/");

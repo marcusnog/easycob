@@ -274,6 +274,77 @@ public sealed class WhatsAppDispatcherTests
         Assert.False(templateJson.TryGetProperty("components", out _));
     }
 
+    [Fact]
+    public async Task Send_OutsideBusinessHours_DefersWithoutCallingMeta()
+    {
+        var fixture = await Fixture.CreateAsync();
+        var handler = new RecordingHandler();
+        using var dispatcher = fixture.Dispatcher(handler);
+        var saturdayClose = new DateTimeOffset(2027, 1, 9, 17, 0, 0, TimeSpan.Zero);
+
+        await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None, saturdayClose);
+
+        var message = await fixture.LoadMessageAsync();
+        Assert.Equal(0, handler.Calls);
+        Assert.Equal(MessageStatus.Pending, message.Status);
+        Assert.Equal(new DateTimeOffset(2027, 1, 11, 11, 0, 0, TimeSpan.Zero), message.ScheduledAt);
+        Assert.Equal(0, message.Attempts);
+    }
+
+    [Theory]
+    [InlineData("2027-01-08T10:59:00Z", "2027-01-08T11:00:00Z")]
+    [InlineData("2027-01-08T11:00:00Z", "2027-01-08T11:00:00Z")]
+    [InlineData("2027-01-08T22:59:00Z", "2027-01-08T22:59:00Z")]
+    [InlineData("2027-01-08T23:00:00Z", "2027-01-09T11:00:00Z")]
+    [InlineData("2027-01-09T17:00:00Z", "2027-01-11T11:00:00Z")]
+    [InlineData("2027-04-21T12:00:00Z", "2027-04-22T11:00:00Z")]
+    public void NextOpening_BoundariesAndHoliday_ReturnsExpectedInstant(string input, string expected)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+        Assert.Equal(DateTimeOffset.Parse(expected), BusinessHours.NextOpening(DateTimeOffset.Parse(input), zone));
+    }
+
+    [Fact]
+    public async Task Send_TerminalFailure_PersistsSanitizedAlert()
+    {
+        var fixture = await Fixture.CreateAsync(attempts: 5);
+        using var dispatcher = fixture.Dispatcher(new RetryAfterHandler());
+        await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None, Now);
+        var body = await fixture.LoadAlertAsync();
+
+        Assert.Contains("meta-429", body);
+        Assert.DoesNotContain(Phone, body);
+        Assert.Equal(MessageStatus.Failed, (await fixture.LoadMessageAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Send_Meta429_RespectsRetryAfterWithoutImmediateResend()
+    {
+        var fixture = await Fixture.CreateAsync();
+        var handler = new RetryAfterHandler();
+        using var dispatcher = fixture.Dispatcher(handler);
+        await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None, Now);
+
+        var message = await fixture.LoadMessageAsync();
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(MessageStatus.Pending, message.Status);
+        Assert.Equal("meta-429", message.FailureCode);
+        Assert.True(message.ScheduledAt >= Now.AddMinutes(10));
+    }
+
+    private sealed class RetryAfterHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(10));
+            return Task.FromResult(response);
+        }
+    }
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public int Calls { get; private set; }
@@ -287,7 +358,7 @@ public sealed class WhatsAppDispatcherTests
 
     private sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false) { BaseAddress = new Uri("https://graph.facebook.com/") };
+        public HttpClient CreateClient(string name) => name == "alerts" ? new HttpClient() : new(handler, disposeHandler: false) { BaseAddress = new Uri("https://graph.facebook.com/") };
     }
 
     private sealed class Fixture(ServiceProvider provider, Guid tenantId, Guid messageId, Guid contactId)
@@ -297,6 +368,13 @@ public sealed class WhatsAppDispatcherTests
             new StubHttpClientFactory(handler),
             NullLogger<WhatsAppDispatcher>.Instance,
             "v23.0");
+
+        public async Task<string> LoadAlertAsync()
+        {
+            using var scope = provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            return (await db.OutboxMessages.IgnoreQueryFilters().SingleAsync()).Payload;
+        }
 
         public static async Task<Fixture> CreateAsync(
             List<string>? parameters = null,
@@ -308,7 +386,8 @@ public sealed class WhatsAppDispatcherTests
             string recipient = Phone,
             string timeZone = "America/Sao_Paulo",
             DateTimeOffset? previousSentAt = null,
-            bool chargeInOtherTenant = false)
+            bool chargeInOtherTenant = false,
+            int attempts = 1)
         {
             var services = new ServiceCollection();
             var database = Guid.NewGuid().ToString();
@@ -357,7 +436,7 @@ public sealed class WhatsAppDispatcherTests
                 Recipient = recipient,
                 ScheduledAt = Now,
                 Status = MessageStatus.Sending,
-                Attempts = 1
+                Attempts = attempts
             };
             if (chargeInOtherTenant)
             {

@@ -30,7 +30,7 @@ public sealed class SqsConsumer(
                 }, stoppingToken);
                 foreach (var message in response.Messages)
                 {
-                    try { await Process(message, stoppingToken); }
+                    try { await ProcessAsync(message, stoppingToken); }
                     catch (Exception exception) { logger.LogError(exception, "Falha ao consumir evento {MessageId}", message.MessageId); }
                 }
             }
@@ -43,7 +43,7 @@ public sealed class SqsConsumer(
         }
     }
 
-    private async Task Process(Amazon.SQS.Model.Message message, CancellationToken cancellationToken)
+    public async Task ProcessAsync(Amazon.SQS.Model.Message message, CancellationToken cancellationToken)
     {
         if (!message.MessageAttributes.TryGetValue("event_id", out var eventIdAttribute) ||
             !message.MessageAttributes.TryGetValue("event_type", out var typeAttribute) ||
@@ -54,9 +54,12 @@ public sealed class SqsConsumer(
         var tenant = scope.ServiceProvider.GetRequiredService<TenantContext>();
         tenant.TenantId = tenantId;
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({tenantId.ToString()}, 0))", cancellationToken);
         var eventId = $"sqs:{eventIdAttribute.StringValue}";
         if (await db.InboxMessages.IgnoreQueryFilters().AnyAsync(x => x.TenantId == tenantId && x.ExternalId == eventId, cancellationToken))
         {
+            await transaction.CommitAsync(cancellationToken);
             await Delete(message, cancellationToken);
             return;
         }
@@ -79,6 +82,7 @@ public sealed class SqsConsumer(
         }
         db.InboxMessages.Add(new InboxMessage { ExternalId = eventId });
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await Delete(message, cancellationToken);
     }
 
