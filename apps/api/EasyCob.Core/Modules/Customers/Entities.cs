@@ -33,5 +33,7 @@ public sealed class Contact : ITenantEntity
     public string? Phone { get; set; }
     public bool WhatsAppOptIn { get; set; }
     public DateTimeOffset? ConsentAt { get; set; }
+    public string? ConsentSource { get; set; }
     public DateTimeOffset? OptOutAt { get; set; }
+    public string? OptOutReason { get; set; }
 }

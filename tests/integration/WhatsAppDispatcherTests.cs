@@ -180,6 +180,16 @@ public sealed class WhatsAppDispatcherTests
     }
 
     [Fact]
+    public async Task Prepare_LegacyMessageWithoutPortfolio_Cancels()
+    {
+        var fixture = await Fixture.CreateAsync(parameters: [], withCharge: false, withoutPortfolio: true);
+        Assert.Null(await fixture.PrepareAsync());
+        var message = await fixture.LoadMessageAsync();
+        Assert.Equal(MessageStatus.Cancelled, message.Status);
+        Assert.Equal("no-portfolio", message.CancelReason);
+    }
+
+    [Fact]
     public async Task Prepare_SameTemplateSentWithin24h_CancelsWithDuplicate()
     {
         var fixture = await Fixture.CreateAsync(previousSentAt: Now.AddHours(-1));
@@ -316,6 +326,7 @@ public sealed class WhatsAppDispatcherTests
             bool archived = false,
             bool withCharge = true,
             bool inactivePortfolio = false,
+            bool withoutPortfolio = false,
             string recipient = Phone,
             string timeZone = "America/Sao_Paulo",
             DateTimeOffset? previousSentAt = null,
@@ -332,14 +343,11 @@ public sealed class WhatsAppDispatcherTests
             scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenant.Id;
             var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
             db.Tenants.Add(tenant);
-            var customer = new Customer { Name = "Maria", ArchivedAt = archived ? Now.AddDays(-2) : null };
+            var customer = new Customer { Name = "Maria", PortfolioId = withoutPortfolio ? null : await CustomerTestData.PortfolioAsync(db, tenant.Id), ArchivedAt = archived ? Now.AddDays(-2) : null };
             if (inactivePortfolio)
             {
-                var user = new User { ExternalId = "responsavel", Email = "test@example.com", Role = UserRole.Finance };
-                var portfolio = new Portfolio { Name = "Inativa", NormalizedName = "INATIVA", ResponsibleUserId = user.Id, Active = false };
-                db.Users.Add(user);
-                db.Portfolios.Add(portfolio);
-                customer.PortfolioId = portfolio.Id;
+                var portfolio = await db.Portfolios.SingleAsync(x => x.Id == customer.PortfolioId);
+                portfolio.Active = false;
             }
             db.Customers.Add(customer);
             var contact = new Contact { CustomerId = customer.Id, Phone = Phone, WhatsAppOptIn = true, ConsentAt = Now.AddDays(-30) };
@@ -386,7 +394,7 @@ public sealed class WhatsAppDispatcherTests
                 otherScope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = other.Id;
                 var otherDb = otherScope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
                 otherDb.Tenants.Add(other);
-                var otherCustomer = new Customer { Name = "Outro cliente" };
+                var otherCustomer = new Customer { Name = "Outro cliente", PortfolioId = await CustomerTestData.PortfolioAsync(otherDb, other.Id) };
                 otherDb.Customers.Add(otherCustomer);
                 otherDb.Contacts.Add(new Contact { CustomerId = otherCustomer.Id, Phone = Phone, WhatsAppOptIn = true });
                 var otherCharge = new Charge { CustomerId = otherCustomer.Id, Description = "Outra", Amount = 600m, DueDate = charge.DueDate };

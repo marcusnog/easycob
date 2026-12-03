@@ -18,3 +18,11 @@ Estas regras são requisitos; a presença deste documento não comprova implemen
 `GET /portfolios?active=true&page=1` retorna até 50 carteiras em um array. `GET /portfolios/{id}` retorna uma carteira. Os dois incluem `id`, `name`, `description`, `responsibleUserId`, `active`, `customerCount` e `openAmount`: este último é um número decimal em reais, somando os saldos das cobranças abertas dos clientes ativos da carteira.
 
 `POST /portfolios` e `PUT /portfolios/{id}` aceitam `{"name":"Carteira A","description":"...","responsibleUserId":"...","active":true}`. Somente Owner e Admin escrevem; Finance consulta todas, Collector somente as próprias. Clientes recebem `portfolioId`; carteira inativa não aceita nova atribuição e impede disparos de cobrança. Este contrato está em desenvolvimento e sujeito à validação.
+
+## Clientes — contrato em desenvolvimento
+
+`POST /customers` recebe `name`, CPF/CNPJ em `document` e `portfolioId` obrigatório. `PUT /customers/{id}` exige `portfolioId` quando o cliente ainda não tem carteira; para clientes já atribuídos, a omissão preserva a carteira. `GET /customers?withoutPortfolio=true` filtra clientes sem carteira; lista e detalhe retornam `portfolioId` e `collectionIneligibleReason`, com valor `sem carteira` para legados sem atribuição. Documento inválido retorna `400`; duplicado retorna `409` com `customerId` quando o registro é visível ao usuário. A importação exige `portfolioId` na query e CPF/CNPJ válido por linha. O motivo interno de bloqueio para mensagens é `no-portfolio`.
+
+Em `POST /customers/{id}/contacts`, o telefone é normalizado em E.164 com `+`; números nacionais de 10 ou 11 dígitos recebem o prefixo brasileiro `55`. `consentSource` registra a origem do opt-in; o endpoint de consentimento aceita `source` e `reason`. Listagem e detalhe indicam `sem WhatsApp válido`, `sem consentimento ou opt-out` ou `carteira inativa` quando cabível.
+
+O detalhe pode consultar vínculos em `GET /customers/{id}/subscriptions`, dívidas em `GET /charges?customerId={id}` e histórico em `GET /messages?customerId={id}`; os filtros são aplicados antes da paginação e respeitam o escopo de carteira.

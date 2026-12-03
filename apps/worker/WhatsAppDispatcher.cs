@@ -169,8 +169,10 @@ public sealed class WhatsAppDispatcher(
         }
 
         // Contato destinatário: opt-out registrado prevalece; sem contato com opt-in não há envio.
+        var (_, recipientReason) = await MessageRecipient.ResolveAsync(db, message.TenantId, customerId, ct);
+        if (recipientReason is not null) return Cancel(message, recipientReason);
         var contacts = await db.Contacts.IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.TenantId == message.TenantId && x.CustomerId == customerId && x.Phone == message.Recipient)
+            .Where(x => x.TenantId == message.TenantId && x.CustomerId == customerId && (x.Phone == message.Recipient || x.Phone == "+" + message.Recipient))
             .ToListAsync(ct);
         if (contacts.Any(x => x.OptOutAt is not null)) return Cancel(message, "opt-out");
         if (!contacts.Any(x => x.WhatsAppOptIn)) return Cancel(message, "no-opt-in");

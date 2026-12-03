@@ -65,7 +65,7 @@ internal static class MessagingEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin"));
 
         var messages = app.MapGroup("/messages").RequireAuthorization();
-        messages.MapGet("/", async (MessageStatus? status, int? page, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        messages.MapGet("/", async (MessageStatus? status, Guid? customerId, int? page, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             var query = db.Messages.AsQueryable();
             if (http.User.IsInRole("Collector"))
@@ -74,6 +74,7 @@ internal static class MessagingEndpoints
                 query = query.Where(x => db.Conversations.Any(c => c.Id == x.ConversationId && customers.Any(u => u.Id == c.CustomerId)));
             }
             if (status.HasValue) query = query.Where(x => x.Status == status);
+            if (customerId is not null) query = query.Where(x => db.Conversations.Any(c => c.Id == x.ConversationId && c.CustomerId == customerId));
             return await query.OrderByDescending(x => x.CreatedAt).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
                 .Select(x => new
                 {
