@@ -1,0 +1,19 @@
+# Validação dos itens 26 e 27 — PR 5
+
+Frontend base `e2f1b23ced30deb55434edf0457e294037c51bc5`; contrato backend PR 6 `0f21d03ccfb9f030b4a3c8e388758adecefe87e9`. Os checks remotos API e web passaram nesses dois SHAs. As alterações locais posteriores ainda não têm CI remoto.
+
+| Critério | Evidência e situação |
+|---|---|
+| Conflito de documento e preservação | Chromium headless a 320 px, com resposta 409 simulada: erro visível e campos nome e documento preservados. O aceite anterior também exercitou a API InMemory. |
+| Busca além dos 50 primeiros | O relato anterior do PR registra Alfa na segunda página e busca por teclado com API InMemory. Repetição nesta sessão pendente. |
+| Produto inativo consultável | Chromium headless com API fictícia: produto inativo aparece no catálogo para os cinco papéis e não aparece no seletor de novos vínculos. |
+| Ações por papel | Chromium headless com API fictícia: Owner, Admin e Finance veem ações de cliente, vínculo, mensalidade e catálogo; Collector vê as três primeiras e não altera catálogo; Viewer só consulta. A API continua responsável pela autorização. |
+| Erros, carregamento, foco e teclado | Chromium headless: envio de cliente por Enter exibe status e erro, e mantém os campos; conflitos simulados preservam as datas de início, primeiro vencimento e encerramento. Enter abre encerramento mantendo o foco, Tab alcança a data, e Enter em Cancelar devolve foco ao botão. O teste verifica foco visível no envio e ausência de rolagem horizontal em 320 px; a árvore de acessibilidade do Chromium contém `status` com `live=polite` e `alert`. Isso não é teste com leitor de tela, que permanece pendente. |
+| Prévia, emissão repetida e preço contratado | Chromium headless com backend `0f21d03` e PostgreSQL 16 isolado: catálogo R$ 150, vínculo R$ 120, prévia de janeiro para 31/01/2027, duas confirmações retornando `571e9c21-4271-4fde-ab01-3518396a6272`. Após reajuste do catálogo para R$ 160, prévia e emissão de fevereiro mantiveram R$ 120 e vencimento em 28/02/2027. Consulta SQL confirmou uma cobrança por competência. |
+| Reabertura, encerramento e histórico | Após encerramento com efeito em 31/03/2027, a reabertura exibiu a situação e links para ambas as cobranças, janeiro `571e9c21-4271-4fde-ab01-3518396a6272` e fevereiro `4e329697-db9a-4cdb-97ba-13d66776ae6e`, cada uma de R$ 120. O histórico foi conferido no Chromium e os registros diretamente no PostgreSQL. |
+
+Na jornada PostgreSQL, o proxy de teste usou `apps/api` como raiz do `WebApplicationFactory`, autenticação sintética de Owner e um tenant descartável; o provedor observado foi `Npgsql.EntityFrameworkCore.PostgreSQL` e as migrations foram aplicadas. Consulta SQL após a jornada retornou produto `cb5f8556-803a-4ad0-b2a5-ae432690c026` com 16000 centavos, vínculo `cd7cdb5c-33c3-4747-be64-ebcb31206ba3` com 12000 centavos e data de encerramento, e uma cobrança em cada competência acima. A automação foi retomada após uma corrida entre a navegação e o formulário de edição; a segunda execução aguardou explicitamente a tela de edição.
+
+Lint e typecheck locais passaram após a alteração. O teste `PostgresMonthlyTests` do PR 6 passou (1/1) em PostgreSQL 16 descartável, com migrations aplicadas; o script de invocação terminou com erro de CRLF após o teste, durante a saída. A inspeção confirmou que o contêiner e a rede identificados dessa execução já não existem. Esta evidência não comprova deploy, piloto nem acessibilidade completa; teste com leitor de tela permanece pendente.
+
+Em nova tentativa com o frontend `507704b`, o Windows Narrator não iniciou porque o sistema exigiu elevação. A cópia portátil do NVDA foi criada após longa espera; nenhuma fala do leitor foi observada até este ponto. Os resultados anteriores da árvore de acessibilidade não substituem o teste com leitor de tela, que continua pendente.
