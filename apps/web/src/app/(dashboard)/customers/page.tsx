@@ -1,36 +1,52 @@
-import { revalidatePath } from "next/cache";
-import { api } from "@/lib/api";
+import { api, money } from "@/lib/api";
 import { canManageFinance, canOperate, isAdmin, toRole } from "@/lib/roles";
-import SubmitButton from "@/components/submit-button";
+import CustomerForm from "./customer-form";
 import Link from "next/link";
 import ContactForm from "./contact-form";
 import { setConsent } from "./contact-actions";
 import ImportForm from "./import-form";
 import LifecycleForm from "./lifecycle-form";
+import { cents, type Product, type Subscription } from "@/lib/products";
+import { SubscriptionActions, SubscriptionForm } from "./subscription-forms";
 
 type Customer = { id: string; name: string; document?: string; createdAt: string };
 type Contact = { id: string; phone?: string; email?: string; whatsAppOptIn: boolean; consentAt?: string; optOutAt?: string };
 type CustomerDetail = Customer & { contacts: Contact[] };
 type CurrentUser = { role: string };
+type Charge = { id: string; customerId: string; subscriptionId: string | null; description: string; amount: number; dueDate: string; status: number };
 
-async function createCustomer(formData: FormData) {
-  "use server";
-  await api("/customers", { method: "POST", body: JSON.stringify({ name: formData.get("name"), document: formData.get("document") || null }) });
-  revalidatePath("/customers");
-  revalidatePath("/charges");
-}
-
-export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ customer?: string; search?: string }> }) {
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ customer?: string; search?: string; page?: string; historySubscription?: string; historyPage?: string }> }) {
   const params = await searchParams;
   let customers: Customer[] = [];
   let currentUser: CurrentUser | null = null;
   let failed = false;
   const query = params.search?.trim();
-  try { [customers, currentUser] = await Promise.all([api<Customer[]>(`/customers${query ? `?search=${encodeURIComponent(query)}` : ""}`), api<CurrentUser>("/tenant/me")]); } catch { failed = true; }
+  const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
+  const pageLink = (n: number) => `/customers?${new URLSearchParams({ ...(query ? { search: query } : {}), page: String(n) })}`;
+  try { [customers, currentUser] = await Promise.all([api<Customer[]>(`/customers?${new URLSearchParams({ ...(query ? { search: query } : {}), page: String(page) })}`), api<CurrentUser>("/tenant/me")]); } catch { failed = true; }
   const role = toRole(currentUser?.role);
   let selected: CustomerDetail | null = null;
+  let products: Product[] = [];
+  let subscriptions: Subscription[] = [];
+  let subscriptionFailed = false;
+  let charges: Charge[] = [];
+  let historyFailed = false;
+  const historyPage = Math.max(1, Number.parseInt(params.historyPage ?? "1", 10) || 1);
+  const historySubscription = /^[\da-f-]{36}$/i.test(params.historySubscription ?? "") ? params.historySubscription : undefined;
+  const historyLink = (n: number) => `/customers?${new URLSearchParams({ customer: selected!.id, ...(historySubscription ? { historySubscription } : {}), historyPage: String(n) })}#historico`;
   if (params.customer && /^[\da-f-]{36}$/i.test(params.customer)) {
     try { selected = await api<CustomerDetail>(`/customers/${params.customer}`); } catch { /* Exibe a falha abaixo. */ }
+  }
+  if (selected) {
+    try { charges = await api<Charge[]>(`/charges?${new URLSearchParams({ customerId: selected.id, ...(historySubscription ? { subscriptionId: historySubscription } : {}), page: String(historyPage) })}`); } catch { historyFailed = true; }
+    try {
+      subscriptions = await api<Subscription[]>(`/customers/${selected.id}/subscriptions`);
+      for (let productPage = 1; ; productPage++) {
+        const batch = await api<Product[]>(`/products?page=${productPage}`);
+        products.push(...batch);
+        if (batch.length < 50) break;
+      }
+    } catch { subscriptionFailed = true; }
   }
 
   return (
@@ -50,6 +66,27 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           <Link className="btn btn-secondary" href="/customers">Fechar</Link>
         </div>
         {canOperate(role) && <LifecycleForm customer={selected} role={role} />}
+        {canOperate(role) && <CustomerForm key={selected.id} customer={selected} />}
+        <section aria-labelledby="subscriptions-title">
+          <h2 id="subscriptions-title">Produtos contratados</h2>
+          {subscriptionFailed ? <p className="error" role="alert">Não foi possível carregar os produtos contratados.</p> : <>
+            {canOperate(role) && <SubscriptionForm key={selected.id} customerId={selected.id} products={products} />}
+            {subscriptions.length === 0 ? <p className="muted">Nenhum produto vinculado.</p> : subscriptions.map(subscription => <article className="card" key={subscription.id}>
+              <h3>{products.find(product => product.id === subscription.productId)?.name ?? "Produto"}</h3>
+              <p>{subscription.endDate ? `Encerrado em ${subscription.endDate}` : "Ativo"} · {cents(subscription.priceCents)} por mês</p>
+              <p>Início: {subscription.startDate} · Primeiro vencimento: {subscription.firstDueDate} · Próximo vencimento: {subscription.nextDueDate ?? "—"}</p>
+              <Link href={`/customers?customer=${selected.id}&historySubscription=${subscription.id}#historico`}>Ver histórico de cobranças</Link>
+              {canOperate(role) && <SubscriptionActions subscription={subscription} />}
+            </article>)}
+            <Link href={`/customers?customer=${selected.id}#historico`}>Ver todas as cobranças do cliente</Link>
+          </>}
+        </section>
+        <section id="historico" aria-labelledby="history-title">
+          <h2 id="history-title">Histórico de cobranças</h2>
+          {historySubscription && <Link href={`/customers?customer=${selected.id}#historico`}>Mostrar todas as cobranças</Link>}
+          {historyFailed ? <p className="error" role="alert">Não foi possível carregar o histórico.</p> : charges.length === 0 ? <p className="muted">Nenhuma cobrança nesta página.</p> : <ul className="settings-list">{charges.filter(charge => charge.customerId === selected!.id && (!historySubscription || charge.subscriptionId === historySubscription)).map(charge => <li key={charge.id}><span>{charge.description} · {money(charge.amount)} · Vencimento: {charge.dueDate}</span><Link href={`/charges?charge=${charge.id}#payments`}>Abrir cobrança</Link></li>)}</ul>}
+          {!historyFailed && <nav className="actions" aria-label="Paginação do histórico">{historyPage > 1 && <Link className="btn btn-secondary" href={historyLink(historyPage - 1)}>Página anterior</Link>}{charges.length === 50 && <Link className="btn btn-secondary" href={historyLink(historyPage + 1)}>Próxima página</Link>}</nav>}
+        </section>
         <div className="grid split" style={{ marginTop: "1.5rem" }}>
           {canOperate(role) ? <ContactForm customerId={selected.id} /> : <div />}
           <div>
@@ -68,21 +105,11 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
         </div>
       </section>}
       <div className="grid split">
-        <form className="card form" action={createCustomer}>
-          <h2>Novo cliente</h2>
-          <label>Nome
-            <input name="name" required maxLength={160} autoComplete="name" placeholder="Ex.: Maria Silva" />
-          </label>
-          <label>CPF ou CNPJ
-            <input name="document" maxLength={30} inputMode="numeric" placeholder="Somente números" />
-            <small>Opcional — facilita a localização do cliente.</small>
-          </label>
-          <SubmitButton>Cadastrar cliente</SubmitButton>
-        </form>
+        {canOperate(role) ? <CustomerForm /> : <p className="muted">Seu perfil permite consultar clientes.</p>}
         <section className="card table-wrap" aria-labelledby="customer-list">
           <div className="table-card-header">
             <h2 id="customer-list">Clientes cadastrados</h2>
-            {!failed && <span className="pill">{customers.length} cadastrado{customers.length === 1 ? "" : "s"}</span>}
+            {!failed && <span className="pill">Página {page}</span>}
           </div>
           <form action="/customers" className="search-form">
             <label>Buscar por nome ou documento
@@ -102,6 +129,10 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
               )}</tbody>
             </table>
           )}
+          {!failed && <nav className="actions" aria-label="Paginação de clientes">
+            {page > 1 && <Link className="btn btn-secondary" href={pageLink(page - 1)}>Página anterior</Link>}
+            {customers.length === 50 && <Link className="btn btn-secondary" href={pageLink(page + 1)}>Próxima página</Link>}
+          </nav>}
         </section>
       </div>
     </>

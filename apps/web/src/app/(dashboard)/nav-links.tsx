@@ -42,6 +42,7 @@ const icons = {
 const links = [
   { href: "/dashboard", label: "Visão geral", icon: icons.overview },
   { href: "/customers", label: "Clientes", icon: icons.customers },
+  { href: "/products", label: "Catálogo", icon: icons.charges },
   { href: "/charges", label: "Cobranças", icon: icons.charges },
   { href: "/messages", label: "Mensagens", icon: icons.messages },
   { href: "/audit", label: "Auditoria", icon: icons.audit, adminOnly: true },
