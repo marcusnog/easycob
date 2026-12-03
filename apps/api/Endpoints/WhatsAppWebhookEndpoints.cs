@@ -103,10 +103,14 @@ internal static class WhatsAppWebhookEndpoints
         var inboxId = $"whatsapp:{idElement.GetString()}:opt-out";
         if (await db.InboxMessages.AnyAsync(x => x.ExternalId == inboxId, ct)) return;
         db.InboxMessages.Add(new InboxMessage { ExternalId = inboxId });
-        var contact = await db.Contacts.FirstOrDefaultAsync(x => x.Phone == fromElement.GetString(), ct);
+        var sender = fromElement.GetString();
+        if (string.IsNullOrWhiteSpace(sender)) return;
+        var contact = await db.Contacts.FirstOrDefaultAsync(x => x.Phone == sender || x.Phone == "+" + sender, ct);
         if (contact is null) return;
         contact.WhatsAppOptIn = false;
         contact.OptOutAt = DateTimeOffset.UtcNow;
+        contact.OptOutReason = "whatsapp";
+        db.AuditEvents.Add(new AuditEvent { ActorId = "whatsapp", Action = "contact.opted-out", EntityType = "Contact", EntityId = contact.Id.ToString() });
     }
 
     private static bool FixedEquals(string value, string? expected) =>

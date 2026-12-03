@@ -321,7 +321,7 @@ public sealed class WhatsAppDispatcherTests
             scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenant.Id;
             var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
             db.Tenants.Add(tenant);
-            var customer = new Customer { Name = "Maria", ArchivedAt = archived ? Now.AddDays(-2) : null };
+            var customer = new Customer { Name = "Maria", PortfolioId = await CustomerTestData.PortfolioAsync(db, tenant.Id), ArchivedAt = archived ? Now.AddDays(-2) : null };
             db.Customers.Add(customer);
             var contact = new Contact { CustomerId = customer.Id, Phone = Phone, WhatsAppOptIn = true, ConsentAt = Now.AddDays(-30) };
             db.Contacts.Add(contact);
@@ -367,7 +367,7 @@ public sealed class WhatsAppDispatcherTests
                 otherScope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = other.Id;
                 var otherDb = otherScope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
                 otherDb.Tenants.Add(other);
-                var otherCustomer = new Customer { Name = "Outro cliente" };
+                var otherCustomer = new Customer { Name = "Outro cliente", PortfolioId = await CustomerTestData.PortfolioAsync(otherDb, other.Id) };
                 otherDb.Customers.Add(otherCustomer);
                 otherDb.Contacts.Add(new Contact { CustomerId = otherCustomer.Id, Phone = Phone, WhatsAppOptIn = true });
                 var otherCharge = new Charge { CustomerId = otherCustomer.Id, Description = "Outra", Amount = 600m, DueDate = charge.DueDate };

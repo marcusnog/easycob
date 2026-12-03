@@ -32,13 +32,19 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
 
     public BackendApiTests(EasyCobApiFactory factory) => this.factory = factory;
 
+    private async Task<Guid> PortfolioForAsync(Guid tenantId)
+    {
+        using var scope = ScopeFor(tenantId);
+        return await CustomerTestData.PortfolioAsync(scope.ServiceProvider.GetRequiredService<EasyCobDbContext>(), tenantId);
+    }
+
     [Fact]
     public async Task Subscription_ContractPriceAndMonthlyCharges_PreserveHistory()
     {
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
-        var customer = await client.PostAsJsonAsync("/customers", new { name = "Alfa", document = Guid.NewGuid().ToString("N") });
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Alfa", document = CustomerTestData.Document(), portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant) });
         var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var productData = new { name = "Serviço", description = "Mensal", defaultPriceCents = 15000, active = true, periodicity = "monthly" };
         var product = await client.PostAsJsonAsync("/products", productData);
@@ -85,7 +91,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Owner");
-        var customer = await client.PostAsJsonAsync("/customers", new { name = "Cliente arquivado", document = Guid.NewGuid().ToString("N") });
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Cliente arquivado", document = CustomerTestData.Document(), portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant) });
         var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var product = await client.PostAsJsonAsync("/products", new { name = "Produto", defaultPriceCents = 12000, active = true, periodicity = "monthly" });
         var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
@@ -115,7 +121,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
-        var customer = await client.PostAsJsonAsync("/customers", new { name = "Futuro", document = Guid.NewGuid().ToString("N") });
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Futuro", document = CustomerTestData.Document(), portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant) });
         var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var product = await client.PostAsJsonAsync("/products", new { name = "Futuro", defaultPriceCents = 100, active = true, periodicity = "monthly" });
         var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
@@ -159,11 +165,12 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
-        var document = Guid.NewGuid().ToString("N");
-        var create = await client.PostAsJsonAsync("/customers", new { name = "Cliente normalizado", document = document.Insert(4, ".") });
+        var document = CustomerTestData.Document();
+        var portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant);
+        var create = await client.PostAsJsonAsync("/customers", new { name = "Cliente normalizado", document = document.Insert(4, "."), portfolioId });
         Assert.Equal(HttpStatusCode.Created, create.StatusCode);
         var id = (await create.Content.ReadFromJsonAsync<IdResponse>())!.Id;
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/customers", new { name = "Duplicado", document = document.ToUpperInvariant() })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/customers", new { name = "Duplicado", document, portfolioId })).StatusCode);
         var found = await client.GetFromJsonAsync<CustomerResponse[]>($"/customers?search={document}");
         Assert.Single(found!);
         var otherTenant = Guid.NewGuid();
@@ -178,7 +185,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         other.DefaultRequestHeaders.Add("X-Role", "Finance");
         Assert.Empty((await other.GetFromJsonAsync<CustomerResponse[]>($"/customers?search={document}"))!);
         Assert.Equal(HttpStatusCode.NotFound, (await other.PutAsJsonAsync($"/customers/{id}", new { name = "Não autorizado", document })).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await other.PostAsJsonAsync("/customers", new { name = "Outra empresa", document })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await other.PostAsJsonAsync("/customers", new { name = "Outra empresa", document, portfolioId = await PortfolioForAsync(otherTenant) })).StatusCode);
     }
 
     [Fact]
@@ -188,7 +195,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
 
-        var customerResponse = await client.PostAsJsonAsync("/customers", new { name = "Maria", document = "123" });
+        var customerResponse = await client.PostAsJsonAsync("/customers", new { name = "Maria", document = CustomerTestData.Document(), portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant) });
         Assert.Equal(HttpStatusCode.Created, customerResponse.StatusCode);
         var customerId = (await customerResponse.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var chargeResponse = await client.PostAsJsonAsync("/charges", new
@@ -245,8 +252,8 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
-        var document = Guid.NewGuid().ToString("N");
-        var customer = await client.PostAsJsonAsync("/customers", new { name = "Pagamento", document });
+        var document = CustomerTestData.Document();
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Pagamento", document, portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant) });
         var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var charge = await client.PostAsJsonAsync("/charges", new
         {
@@ -273,7 +280,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
-        var customer = await client.PostAsJsonAsync("/customers", new { name = "Baixa manual", document = Guid.NewGuid().ToString("N") });
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Baixa manual", document = CustomerTestData.Document(), portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant) });
         var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var charge = await client.PostAsJsonAsync("/charges", new { customerId, description = "Pagamento parcial", amount = 100m, firstDueDate = "2026-08-10", installments = 1 });
         var chargeId = (await charge.Content.ReadFromJsonAsync<IdResponse>())!.Id;
@@ -304,7 +311,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
-        var customer = await client.PostAsJsonAsync("/customers", new { name = "Contato", document = Guid.NewGuid().ToString("N") });
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Contato", document = CustomerTestData.Document(), portfolioId = await PortfolioForAsync(EasyCobApiFactory.FirstTenant) });
         var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
 
         var created = await client.PostAsJsonAsync($"/customers/{customerId}/contacts", new { phone = "(11) 99999-8888", whatsAppOptIn = true });
@@ -312,7 +319,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var contactId = (await created.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var optedIn = await client.GetFromJsonAsync<CustomerDetailResponse>($"/customers/{customerId}");
         var contact = Assert.Single(optedIn!.Contacts);
-        Assert.Equal("11999998888", contact.Phone);
+        Assert.Equal("+5511999998888", contact.Phone);
         Assert.True(contact.WhatsAppOptIn);
         Assert.NotNull(contact.ConsentAt);
 
@@ -492,16 +499,14 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
-    public async Task ChargeCreate_ContactWithOptOut_SchedulesToEligibleRecipient()
+    public async Task ChargeCreate_ContactWithOptOut_DoesNotScheduleForCustomer()
     {
-        // Contato inconsistente (opt-in marcado e opt-out registrado) ordenado antes do elegível:
-        // a régua deve escolher o mesmo destinatário do envio manual (MessageRecipient).
         Guid customerId, ruleId;
         using (var scope = ScopeFor(EasyCobApiFactory.FirstTenant))
         {
             var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
             await EnsureTimeZoneAsync(db, EasyCobApiFactory.FirstTenant, "America/Sao_Paulo");
-            var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Destinatário" };
+            var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Destinatário", PortfolioId = await CustomerTestData.PortfolioAsync(db, EasyCobApiFactory.FirstTenant) };
             db.Customers.Add(customer);
             var revoked = new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511900000001", WhatsAppOptIn = true, OptOutAt = DateTimeOffset.UtcNow.AddDays(-1) };
             var eligible = new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511900000002", WhatsAppOptIn = true };
@@ -519,8 +524,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var chargeId = await CreateChargeAsync(customerId, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30), 2);
 
         var messages = await MessagesForAsync(chargeId, ruleId);
-        Assert.Equal(2, messages.Count);
-        Assert.All(messages, x => Assert.Equal("5511900000002", x.Recipient));
+        Assert.Empty(messages);
     }
 
     private static async Task EnsureTimeZoneAsync(EasyCobDbContext db, Guid tenantId, string timeZone)
@@ -535,7 +539,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
         // Os testes da régua dependem do fuso: fixa explicitamente em vez de herdar o estado compartilhado.
         await EnsureTimeZoneAsync(db, tenantId ?? EasyCobApiFactory.FirstTenant, "America/Sao_Paulo");
-        var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Régua" };
+        var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Régua", PortfolioId = await CustomerTestData.PortfolioAsync(db, tenantId ?? EasyCobApiFactory.FirstTenant) };
         db.Customers.Add(customer);
         db.Contacts.Add(new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511999990000", WhatsAppOptIn = true });
         var template = new EasyCob.Core.Modules.Messaging.MessageTemplate { Name = "lembrete", MetaTemplateId = "lembrete", Language = "pt_BR" };
@@ -971,7 +975,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     {
         using var scope = ScopeFor(tenantId ?? EasyCobApiFactory.FirstTenant);
         var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
-        var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Cliente Manual" };
+        var customer = new EasyCob.Core.Modules.Customers.Customer { Name = "Cliente Manual", PortfolioId = await CustomerTestData.PortfolioAsync(db, tenantId ?? EasyCobApiFactory.FirstTenant) };
         db.Customers.Add(customer);
         db.Contacts.Add(new EasyCob.Core.Modules.Customers.Contact { CustomerId = customer.Id, Phone = "5511988880000", WhatsAppOptIn = optIn, OptOutAt = optedOut ? DateTimeOffset.UtcNow : null });
         var charge = new EasyCob.Core.Modules.Billing.Charge { CustomerId = customer.Id, Description = "Manual", Amount = 300m, DueDate = new DateOnly(2027, 1, 10) };

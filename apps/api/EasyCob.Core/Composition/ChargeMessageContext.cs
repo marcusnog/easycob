@@ -64,6 +64,7 @@ public sealed record ChargeMessageContext(string? IneligibleReason, IReadOnlyDic
             && (installment is null || InstallmentSchedule.IsSettled(amounts, installment.Number, totalPaid)))
             reason = "installment-paid";
         else if (customer.ArchivedAt is not null) reason = "customer-archived";
+        else if (customer.PortfolioId is null) reason = "no-portfolio";
         else if (customer.PortfolioId is not null && !await db.Portfolios.IgnoreQueryFilters().AnyAsync(x => x.TenantId == tenantId && x.Id == customer.PortfolioId && x.Active, ct)) reason = "portfolio-inactive";
 
         // Cobrança sem parcelas (legado): os campos de parcela refletem a própria cobrança como parcela única.

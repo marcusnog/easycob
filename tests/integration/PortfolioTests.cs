@@ -16,6 +16,36 @@ public sealed class PortfolioTests : IClassFixture<EasyCobApiFactory>
     public PortfolioTests(EasyCobApiFactory factory) => this.factory = factory;
 
     [Fact]
+    public async Task Customer_LegacyWithoutPortfolio_IsNotChargeableUntilAssigned()
+    {
+        var tenantId = Guid.NewGuid();
+        Guid portfolioId;
+        var document = CustomerTestData.Document();
+        var legacyId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenantId;
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            db.Tenants.Add(new Tenant { Id = tenantId, Name = "Legados" });
+            portfolioId = await CustomerTestData.PortfolioAsync(db, tenantId);
+            db.Customers.Add(new EasyCob.Core.Modules.Customers.Customer { Id = legacyId, Name = "Legado", Document = document });
+            await db.SaveChangesAsync();
+            Assert.Equal("no-portfolio", (await MessageRecipient.ResolveAsync(db, tenantId, legacyId, default)).IneligibleReason);
+        }
+        using var finance = Client(tenantId, "Finance", $"test-{tenantId}-Finance");
+        Assert.Equal(HttpStatusCode.BadRequest, (await finance.PostAsJsonAsync("/customers", new { name = "Sem carteira", document = CustomerTestData.Document() })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await finance.PostAsJsonAsync("/customers", new { name = "CPF inválido", document = "11111111111", portfolioId })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await finance.PutAsJsonAsync($"/customers/{legacyId}", new { name = "Legado", document })).StatusCode);
+        var listed = await finance.GetFromJsonAsync<JsonElement[]>("/customers?withoutPortfolio=true");
+        Assert.Equal("sem carteira", Assert.Single(listed!).GetProperty("collectionIneligibleReason").GetString());
+        Assert.Equal(HttpStatusCode.NoContent, (await finance.PutAsJsonAsync($"/customers/{legacyId}", new { name = "Legado", document, portfolioId })).StatusCode);
+        Assert.Empty((await finance.GetFromJsonAsync<JsonElement[]>("/customers?withoutPortfolio=true"))!);
+        var duplicate = await finance.PostAsJsonAsync("/customers", new { name = "Duplicado", document, portfolioId });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal(legacyId, (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("customerId").GetGuid());
+    }
+
+    [Fact]
     public async Task Portfolios_CollectorAndInactive_EnforceVisibilityAndEligibility()
     {
         var tenantId = Guid.NewGuid();
@@ -43,7 +73,7 @@ public sealed class PortfolioTests : IClassFixture<EasyCobApiFactory>
         var portfolioId = (await first.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync("/portfolios", new { name = "carteira a", responsibleUserId = userIds["collector-b"], active = true })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await finance.PostAsJsonAsync("/portfolios", new { name = "Carteira B", responsibleUserId = userIds["collector-b"], active = true })).StatusCode);
-        var customer = await collector.PostAsJsonAsync("/customers", new { name = "Cliente A", document = Guid.NewGuid().ToString("N"), portfolioId });
+        var customer = await collector.PostAsJsonAsync("/customers", new { name = "Cliente A", document = CustomerTestData.Document(), portfolioId });
         Assert.Equal(HttpStatusCode.Created, customer.StatusCode);
         var customerId = (await customer.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         Assert.Single((await collector.GetFromJsonAsync<JsonElement[]>("/customers"))!);

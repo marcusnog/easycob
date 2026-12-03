@@ -353,6 +353,10 @@ namespace EasyCob.Core.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("consent_at");
 
+                    b.Property<string>("ConsentSource")
+                        .HasColumnType("text")
+                        .HasColumnName("consent_source");
+
                     b.Property<Guid>("CustomerId")
                         .HasColumnType("uuid")
                         .HasColumnName("customer_id");
@@ -364,6 +368,10 @@ namespace EasyCob.Core.Data.Migrations
                     b.Property<DateTimeOffset?>("OptOutAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("opt_out_at");
+
+                    b.Property<string>("OptOutReason")
+                        .HasColumnType("text")
+                        .HasColumnName("opt_out_reason");
 
                     b.Property<string>("Phone")
                         .HasColumnType("text")

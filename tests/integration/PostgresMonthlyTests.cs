@@ -34,8 +34,14 @@ public sealed class PostgresMonthlyTests
         client.DefaultRequestHeaders.Add("X-Tenant-Id", tenantId.ToString());
         client.DefaultRequestHeaders.Add("X-Role", "Finance");
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/products")).StatusCode);
-        var document = Guid.NewGuid().ToString("N");
-        var customerRequests = await Task.WhenAll(Enumerable.Range(0, 2).Select(i => client.PostAsJsonAsync("/customers", new { name = "Alfa", document = i == 0 ? document : document.ToUpperInvariant().Insert(4, ".") })));
+        Guid portfolioId;
+        using (var setup = factory.Services.CreateScope())
+        {
+            setup.ServiceProvider.GetRequiredService<EasyCob.Core.Tenancy.TenantContext>().TenantId = tenantId;
+            portfolioId = await CustomerTestData.PortfolioAsync(setup.ServiceProvider.GetRequiredService<EasyCobDbContext>(), tenantId);
+        }
+        var document = CustomerTestData.Document();
+        var customerRequests = await Task.WhenAll(Enumerable.Range(0, 2).Select(i => client.PostAsJsonAsync("/customers", new { name = "Alfa", document = i == 0 ? document : document.Insert(4, "."), portfolioId })));
         Assert.Single(customerRequests, x => x.StatusCode == HttpStatusCode.Created);
         Assert.Single(customerRequests, x => x.StatusCode == HttpStatusCode.Conflict);
         var customerId = (await customerRequests.Single(x => x.StatusCode == HttpStatusCode.Created).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
