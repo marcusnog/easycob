@@ -1,0 +1,12 @@
+services:
+  ingress:
+    image: traefik:v3.5
+    command:
+      - --entrypoints.websecure.address=:443
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+    ports: ["127.0.0.1:29443:443"]
+    volumes:
+      - ./traefik-dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+      - ${EASYCOB_TEST_CERT_DIR:?}:/certs:ro
+  backend:
+    image: traefik/whoami:v1.10

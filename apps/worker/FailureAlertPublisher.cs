@@ -35,6 +35,15 @@ public sealed class FailureAlertPublisher(IServiceScopeFactory scopes, IHttpClie
         request.Headers.Add("Idempotency-Key", alert.Id.ToString());
         request.Content = new StringContent(alert.Payload, Encoding.UTF8, "application/json");
         using var response = await clients.CreateClient("alerts").SendAsync(request, ct);
+        if ((int)response.StatusCode >= 400 && (int)response.StatusCode < 500 &&
+            response.StatusCode is not System.Net.HttpStatusCode.RequestTimeout and not System.Net.HttpStatusCode.TooManyRequests)
+        {
+            alert.Type = "messaging.failure-alert.rejected.v1";
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            logger.LogError("Alerta {AlertId} rejeitado pelo receptor com código {StatusCode}; ação humana necessária", alert.Id, (int)response.StatusCode);
+            return;
+        }
         response.EnsureSuccessStatusCode();
         alert.PublishedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);

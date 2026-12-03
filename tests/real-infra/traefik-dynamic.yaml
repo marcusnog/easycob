@@ -1,0 +1,23 @@
+http:
+  routers:
+    webhook:
+      entryPoints: [websecure]
+      rule: Host(`easycob.test`) && Path(`/webhooks/whatsapp`)
+      service: api
+      middlewares: [webhook-limit, webhook-host]
+      tls: {}
+  services:
+    api:
+      loadBalancer:
+        servers:
+          - url: http://backend:80
+  middlewares:
+    webhook-limit:
+      rateLimit: { average: 2, burst: 20 }
+    webhook-host:
+      headers:
+        customRequestHeaders: { Host: api }
+tls:
+  certificates:
+    - certFile: /certs/cert.pem
+      keyFile: /certs/key.pem

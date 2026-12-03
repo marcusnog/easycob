@@ -30,6 +30,7 @@ jobs:
         env:
           EASYCOB_TEST_POSTGRES: Host=localhost;Port=25432;Database=easycob_test;Username=postgres;Password=local-test-only
           EASYCOB_TEST_SQS: http://localhost:29324
+      - run: sh tests/real-infra/traefik-smoke.sh
       - if: always()
         run: docker compose -p easycob-infra-test -f tests/real-infra/compose.yaml down
 
