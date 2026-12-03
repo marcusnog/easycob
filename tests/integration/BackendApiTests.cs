@@ -592,6 +592,9 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         Assert.Equal(seed.ChargeId, message.ChargeId);
         Assert.Equal(seed.Installments[0], message.InstallmentId);
         Assert.Equal("5511988880000", message.Recipient);
+        var customerId = await db.Charges.Where(x => x.Id == seed.ChargeId).Select(x => x.CustomerId).SingleAsync();
+        var history = await ClientAs("Finance").GetFromJsonAsync<JsonElement[]>($"/messages?customerId={customerId}");
+        Assert.Contains(history!, x => x.GetProperty("id").GetGuid() == id);
         Assert.True(message.ScheduledAt >= before.AddSeconds(-1) && message.ScheduledAt <= DateTimeOffset.UtcNow.AddSeconds(1));
         Assert.True(await db.AuditEvents.AnyAsync(x => x.Action == "message.manual-sent" && x.EntityId == id.ToString()));
     }
