@@ -26,7 +26,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   try { [customers, currentUser] = await Promise.all([api<Customer[]>(`/customers?${new URLSearchParams({ ...(query ? { search: query } : {}), page: String(page) })}`), api<CurrentUser>("/tenant/me")]); } catch { failed = true; }
   const role = toRole(currentUser?.role);
   let selected: CustomerDetail | null = null;
-  let products: Product[] = [];
+  const products: Product[] = [];
   let subscriptions: Subscription[] = [];
   let subscriptionFailed = false;
   let charges: Charge[] = [];
