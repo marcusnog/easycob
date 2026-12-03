@@ -22,12 +22,17 @@ async function createCharge(formData: FormData) {
   revalidatePath("/dashboard");
 }
 
-export default async function ChargesPage({ searchParams }: { searchParams: Promise<{ charge?: string; atrasoPagina?: string }> }) {
+export default async function ChargesPage({ searchParams }: { searchParams: Promise<{ charge?: string; atrasoPagina?: string; page?: string; status?: string; customerId?: string }> }) {
+  const params = await searchParams;
+  const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
+  const status = /^[0-4]$/.test(params.status ?? "") ? params.status : undefined;
+  const customerId = /^[\da-f-]{36}$/i.test(params.customerId ?? "") ? params.customerId : undefined;
+  const filters = { ...(status ? { status } : {}), ...(customerId ? { customerId } : {}) };
   let charges: Charge[] = [], customers: Customer[] = [];
   let failed = false;
-  try { [charges, customers] = await Promise.all([api<Charge[]>("/charges"), api<Customer[]>("/customers")]); } catch { failed = true; }
+  try { [charges, customers] = await Promise.all([api<Charge[]>(`/charges?${new URLSearchParams({ ...filters, page: String(page) })}`), api<Customer[]>("/customers")]); } catch { failed = true; }
   const byId = new Map(customers.map(customer => [customer.id, customer.name]));
-  const { charge: selectedId, atrasoPagina } = await searchParams;
+  const { charge: selectedId, atrasoPagina } = params;
   const overduePage = /^\d{1,4}$/.test(atrasoPagina ?? "") ? Math.max(Number(atrasoPagina), 1) : 1;
   const pageHref = (target: number) => {
     const query = new URLSearchParams();
@@ -117,6 +122,11 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
             <h2 id="charge-list">Cobranças recentes</h2>
             {!failed && <span className="pill">{charges.length} título{charges.length === 1 ? "" : "s"}</span>}
           </div>
+          <form action="/charges" className="search-form">
+            <label>Situação<select name="status" defaultValue={status ?? ""}><option value="">Todas</option>{statuses.map((label, index) => <option key={label} value={index}>{label}</option>)}</select></label>
+            <label>Cliente<select name="customerId" defaultValue={customerId ?? ""}><option value="">Todos</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
+            <button className="btn btn-secondary" type="submit">Filtrar</button>
+          </form>
           {failed ? (
             <p className="error" role="alert">Não foi possível carregar as cobranças.</p>
           ) : charges.length === 0 ? (
@@ -136,6 +146,7 @@ export default async function ChargesPage({ searchParams }: { searchParams: Prom
               )}</tbody>
             </table>
           )}
+          {!failed && <nav className="actions" aria-label="Paginação de cobranças">{page > 1 && <Link className="btn btn-secondary" href={`/charges?${new URLSearchParams({ ...filters, page: String(page - 1) })}`}>Página anterior</Link>}{charges.length === 50 && <Link className="btn btn-secondary" href={`/charges?${new URLSearchParams({ ...filters, page: String(page + 1) })}`}>Próxima página</Link>}</nav>}
         </section>
       </div>
     </>
