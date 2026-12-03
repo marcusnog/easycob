@@ -36,7 +36,7 @@ export function SubscriptionActions({ subscription }: { subscription: Subscripti
       <form action={confirmAction}><input type="hidden" name="competence" value={validPreview.competence} /><SubmitButton>Confirmar mensalidade</SubmitButton></form></div>}
     {confirmed?.error && <p className="error" role="alert">{confirmed.error}</p>}
     {confirmed?.preview?.id && <p role="status" className="success">Cobrança disponível. <Link href={`/charges?charge=${confirmed.preview.id}`}>Abrir cobrança</Link></p>}
-    {!subscription.endDate && (!ending ? <button className="btn btn-secondary" type="button" onClick={() => setEnding(true)}>Encerrar vínculo</button> : <form className="form" action={endAction}><label>Data de efeito inclusiva<input type="date" name="effectiveDate" required /></label><p>O vínculo será encerrado a partir da data informada; o histórico permanece disponível.</p><SubmitButton>Confirmar encerramento</SubmitButton><button className="btn btn-secondary" type="button" onClick={() => setEnding(false)}>Cancelar</button></form>)}
+    {!subscription.endDate && (!ending ? <button className="btn btn-secondary" type="button" onClick={() => setEnding(true)}>Encerrar vínculo</button> : <form className="form" action={endAction}><label>Data de efeito<input type="date" name="effectiveDate" required /></label><p>Vencimentos na data informada e posteriores não poderão ser gerados; o histórico permanece disponível.</p><SubmitButton>Confirmar encerramento</SubmitButton><button className="btn btn-secondary" type="button" onClick={() => setEnding(false)}>Cancelar</button></form>)}
     {ended?.error && <p className="error" role="alert">{ended.error}</p>}{ended?.ok && <p className="success" role="status">{ended.ok}</p>}
   </div>;
 }

@@ -35,7 +35,7 @@ export async function monthlyCharge(id: string, confirm: boolean, _state: State,
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(competence)) return { error: "Informe uma competência válida." };
   try {
     const preview = await api<MonthlyCharge>(`/subscriptions/${id}/monthly-charges${confirm ? "" : "/preview"}`, { method: "POST", body: JSON.stringify({ competence }) });
-    if (confirm) revalidatePath("/charges");
+    if (confirm) { revalidatePath("/charges"); revalidatePath("/customers"); }
     return { preview, ok: confirm ? "Cobrança disponível." : undefined };
   } catch (error) { return { error: message(error) }; }
 }
