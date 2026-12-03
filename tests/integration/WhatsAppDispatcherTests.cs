@@ -180,6 +180,16 @@ public sealed class WhatsAppDispatcherTests
     }
 
     [Fact]
+    public async Task Prepare_LegacyMessageWithoutPortfolio_Cancels()
+    {
+        var fixture = await Fixture.CreateAsync(parameters: [], withCharge: false, withoutPortfolio: true);
+        Assert.Null(await fixture.PrepareAsync());
+        var message = await fixture.LoadMessageAsync();
+        Assert.Equal(MessageStatus.Cancelled, message.Status);
+        Assert.Equal("no-portfolio", message.CancelReason);
+    }
+
+    [Fact]
     public async Task Prepare_SameTemplateSentWithin24h_CancelsWithDuplicate()
     {
         var fixture = await Fixture.CreateAsync(previousSentAt: Now.AddHours(-1));
@@ -316,6 +326,7 @@ public sealed class WhatsAppDispatcherTests
             bool archived = false,
             bool withCharge = true,
             bool inactivePortfolio = false,
+            bool withoutPortfolio = false,
             string recipient = Phone,
             string timeZone = "America/Sao_Paulo",
             DateTimeOffset? previousSentAt = null,
@@ -332,7 +343,7 @@ public sealed class WhatsAppDispatcherTests
             scope.ServiceProvider.GetRequiredService<TenantContext>().TenantId = tenant.Id;
             var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
             db.Tenants.Add(tenant);
-            var customer = new Customer { Name = "Maria", PortfolioId = await CustomerTestData.PortfolioAsync(db, tenant.Id), ArchivedAt = archived ? Now.AddDays(-2) : null };
+            var customer = new Customer { Name = "Maria", PortfolioId = withoutPortfolio ? null : await CustomerTestData.PortfolioAsync(db, tenant.Id), ArchivedAt = archived ? Now.AddDays(-2) : null };
             if (inactivePortfolio)
             {
                 var portfolio = await db.Portfolios.SingleAsync(x => x.Id == customer.PortfolioId);
