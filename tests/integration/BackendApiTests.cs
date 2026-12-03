@@ -91,24 +91,21 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var subscription = await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 12000, startDate = "2027-01-01", firstDueDate = "2027-01-31", referenceDay = 31 });
         var subscriptionId = (await subscription.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         var january = new { competence = "2027-01" };
-        Guid? chargeId = null;
+        var first = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        var chargeId = (await first.Content.ReadFromJsonAsync<IdResponse>())!.Id;
         if (!anonymize)
-        {
-            var first = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
-            chargeId = (await first.Content.ReadFromJsonAsync<IdResponse>())!.Id;
             Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/customers/{customerId}")).StatusCode);
-        }
         else
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/charges/{chargeId}/cancel", null)).StatusCode);
             Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/customers/{customerId}/anonymize", null)).StatusCode);
+        }
         var february = new { competence = "2027-02" };
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges/preview", february)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", february)).StatusCode);
-        if (chargeId is not null)
-        {
-            var repeat = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
-            Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
-            Assert.Equal(chargeId, (await repeat.Content.ReadFromJsonAsync<IdResponse>())!.Id);
-        }
+        var repeat = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+        Assert.Equal(chargeId, (await repeat.Content.ReadFromJsonAsync<IdResponse>())!.Id);
     }
 
     [Fact]
