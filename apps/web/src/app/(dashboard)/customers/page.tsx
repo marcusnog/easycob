@@ -70,7 +70,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           <p className="muted">Cadastre e consulte seus clientes para emitir cobranças.</p>
         </div>
       </div>
-      {canManageFinance(role) && <div style={{ marginBottom: "1.5rem" }}><ImportForm /></div>}
+      {canManageFinance(role) && <div style={{ marginBottom: "1.5rem" }}>{portfoliosFailed ? <p className="error" role="alert">Não foi possível carregar as carteiras para importação.</p> : <ImportForm portfolios={portfolios} />}</div>}
       {params.customer && !selected && <p className="error" role="alert">Não foi possível carregar os contatos. Selecione o cliente novamente.</p>}
       {selected && <section className="card" style={{ marginBottom: "1.5rem" }} aria-labelledby="contact-title">
         <div className="table-card-header">

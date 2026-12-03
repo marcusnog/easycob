@@ -9,6 +9,8 @@ export async function createContact(customerId: string, _previous: ContactState,
   const phone = String(formData.get("phone") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
   if (!phone && !email) return { error: "Informe um telefone ou e-mail." };
+  if (phone && !/^(?:\+[1-9]\d{9,14}|\d{10,11})$/.test(phone.replace(/[\s().-]/g, ""))) return { error: "Informe um telefone com DDD ou em formato E.164, como +5511999998888." };
+  if (formData.get("whatsAppOptIn") === "on" && !String(formData.get("consentSource") ?? "").trim()) return { error: "Informe a origem do consentimento." };
   try {
     await api(`/customers/${customerId}/contacts`, {
       method: "POST",
