@@ -69,8 +69,9 @@ internal static class CustomersEndpoints
             return Results.NoContent();
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
 
-        group.MapDelete("/{id:guid}", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapDelete("/{id:guid}", async (Guid id, HttpContext http, EasyCob.Core.Tenancy.TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
+            await SubscriptionEndpoints.Lock(db, tenant.TenantId, $"customer:{id}", ct);
             var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id && x.ArchivedAt == null, ct);
             if (customer is null) return Results.NotFound();
             customer.ArchivedAt = DateTimeOffset.UtcNow;
@@ -183,8 +184,9 @@ internal static class CustomersEndpoints
             return customer is null ? Results.NotFound() : Results.Ok(customer);
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin"));
 
-        group.MapPost("/{id:guid}/anonymize", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapPost("/{id:guid}/anonymize", async (Guid id, HttpContext http, EasyCob.Core.Tenancy.TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
+            await SubscriptionEndpoints.Lock(db, tenant.TenantId, $"customer:{id}", ct);
             var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (customer is null) return Results.NotFound();
             if (await db.Charges.AnyAsync(x => x.CustomerId == id && x.Status != ChargeStatus.Paid && x.Status != ChargeStatus.Cancelled, ct))
