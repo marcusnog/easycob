@@ -234,7 +234,7 @@ Estimativa inicial: 9–13 semanas para piloto com uma equipe pequena e experien
 - Revisão adicional dos itens 26 e 27: correções para anunciar envio, preservar datas em erros e manter foco no encerramento; Chromium headless com API fictícia verificou papéis, produto inativo, conflito e teclado nessas ações. A matriz e as limitações estão em `docs/validacao-pr5.md`; teste com leitor de tela segue pendente.
 
 - Busca paginada, edição de clientes, catálogo e vínculos mensais foram exercitados em Chromium headless a 320 px com a API do commit `24a2822` e armazenamento InMemory isolado. O cenário Alfa cobriu conflito de documento, cliente além da primeira página, preço contratado, emissão repetida, reajuste do catálogo, encerramento e histórico filtrado. A busca foi exercitada por teclado; lint, tipos e build passaram no CI.
-- A integração depende do backend do PR 6 e sua migração. Permanecem pendentes a revisão completa de acessibilidade e permissões no navegador e a validação da interface com PostgreSQL real; o teste InMemory não comprova implantação ou piloto.
+- A integração depende do backend do PR 6 e sua migração. A jornada Alfa também foi exercitada no Chromium com PostgreSQL isolado, como detalhado em `docs/validacao-pr5.md`; permanecem pendentes a revisão com leitor de tela e a validação em homologação ou piloto.
 
 ## 15. Pontos que exigem aprovação
 
