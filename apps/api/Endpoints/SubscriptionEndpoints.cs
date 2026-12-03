@@ -40,9 +40,9 @@ internal static class SubscriptionEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance"));
 
         var customers = app.MapGroup("/customers/{customerId:guid}/subscriptions").RequireAuthorization();
-        customers.MapGet("/", async (Guid customerId, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
+        customers.MapGet("/", async (Guid customerId, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
-            if (!await db.Customers.AnyAsync(x => x.Id == customerId && x.ArchivedAt == null, ct)) return Results.NotFound();
+            if (!await PortfolioEndpoints.VisibleCustomers(http, db).AnyAsync(x => x.Id == customerId && x.ArchivedAt == null, ct)) return Results.NotFound();
             var zone = TimeZoneInfo.FindSystemTimeZoneById(await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct));
             var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
             var subscriptions = await db.Subscriptions.Where(x => x.CustomerId == customerId).OrderBy(x => x.StartDate).ToListAsync(ct);
@@ -53,7 +53,7 @@ internal static class SubscriptionEndpoints
         {
             if (request.PriceCents is <= 0 or > 999999999999999999 || request.ReferenceDay is < 1 or > 31 || request.StartDate == default || request.FirstDueDate < request.StartDate || request.FirstDueDate.Day != Math.Min(request.ReferenceDay, DateTime.DaysInMonth(request.FirstDueDate.Year, request.FirstDueDate.Month)))
                 return Invalid("subscription", "Confira preço, início, primeiro vencimento e dia de referência.");
-            if (!await db.Customers.AnyAsync(x => x.Id == customerId && x.ArchivedAt == null, ct)) return Results.NotFound();
+            if (!await PortfolioEndpoints.ManagedCustomers(http, db).AnyAsync(x => x.Id == customerId && x.ArchivedAt == null, ct)) return Results.NotFound();
             await Lock(db, tenant.TenantId, $"product:{request.ProductId}", ct);
             var product = await db.Products.SingleOrDefaultAsync(x => x.Id == request.ProductId, ct);
             if (product is null) return Results.NotFound();
@@ -66,10 +66,11 @@ internal static class SubscriptionEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
 
         var subscriptionsGroup = app.MapGroup("/subscriptions/{id:guid}").RequireAuthorization();
-        subscriptionsGroup.MapGet("/", async (Guid id, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
+        subscriptionsGroup.MapGet("/", async (Guid id, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
             var subscription = await db.Subscriptions.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (subscription is null) return Results.NotFound();
+            if (!await PortfolioEndpoints.VisibleCustomers(http, db).AnyAsync(x => x.Id == subscription.CustomerId, ct)) return Results.NotFound();
             var zone = TimeZoneInfo.FindSystemTimeZoneById(await db.Tenants.Where(x => x.Id == tenant.TenantId).Select(x => x.TimeZone).SingleAsync(ct));
             var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
             var emitted = (await db.Charges.Where(x => x.SubscriptionId == id).Select(x => x.Competence).ToListAsync(ct)).ToHashSet();
@@ -80,6 +81,7 @@ internal static class SubscriptionEndpoints
             await Lock(db, tenant.TenantId, $"subscription:{id}", ct);
             var subscription = await db.Subscriptions.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (subscription is null) return Results.NotFound();
+            if (!await PortfolioEndpoints.ManagedCustomers(http, db).AnyAsync(x => x.Id == subscription.CustomerId, ct)) return Results.NotFound();
             if (request.EffectiveDate < subscription.StartDate) return Invalid("effectiveDate", "Data anterior ao início.");
             if (subscription.EndDate is not null && subscription.EndDate != request.EffectiveDate) return Results.Conflict(new { error = "Vínculo já encerrado." });
             subscription.EndDate = request.EffectiveDate;
@@ -87,17 +89,19 @@ internal static class SubscriptionEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
-        subscriptionsGroup.MapPost("/monthly-charges/preview", (Guid id, CompetenceRequest request, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) => Monthly(id, request, false, null, tenant, db, ct));
+        subscriptionsGroup.MapPost("/monthly-charges/preview", (Guid id, CompetenceRequest request, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) => Monthly(id, request, false, http, tenant, db, ct));
         subscriptionsGroup.MapPost("/monthly-charges", (Guid id, CompetenceRequest request, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) => Monthly(id, request, true, http, tenant, db, ct))
             .RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
     }
 
-    private static async Task<IResult> Monthly(Guid id, CompetenceRequest request, bool emit, HttpContext? http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct)
+    private static async Task<IResult> Monthly(Guid id, CompetenceRequest request, bool emit, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct)
     {
         if (!DateOnly.TryParseExact(request.Competence + "-01", "yyyy-MM-dd", out var month)) return Invalid("competence", "Use AAAA-MM.");
         await Lock(db, tenant.TenantId, $"subscription:{id}", ct);
         var subscription = await db.Subscriptions.SingleOrDefaultAsync(x => x.Id == id, ct);
         if (subscription is null) return Results.NotFound();
+        var customers = emit ? PortfolioEndpoints.ManagedCustomers(http, db) : PortfolioEndpoints.VisibleCustomers(http, db);
+        if (!await customers.AnyAsync(x => x.Id == subscription.CustomerId, ct)) return Results.NotFound();
         await Lock(db, tenant.TenantId, $"customer:{subscription.CustomerId}", ct);
         var existing = await db.Charges.SingleOrDefaultAsync(x => x.SubscriptionId == id && x.Competence == month, ct);
         if (existing is not null) return Results.Ok(new { existing.Id, Competence = request.Competence, PriceCents = subscription.PriceCents, existing.DueDate });
@@ -109,7 +113,7 @@ internal static class SubscriptionEndpoints
         if (!emit) return Results.Ok(new { Id = (Guid?)null, Competence = request.Competence, subscription.PriceCents, DueDate = dueDate });
         var productName = await db.Products.Where(x => x.Id == subscription.ProductId).Select(x => x.Name).SingleAsync(ct);
         var charge = new Charge { CustomerId = subscription.CustomerId, SubscriptionId = id, Competence = month, Description = productName, Amount = subscription.PriceCents / 100m, DueDate = dueDate };
-        await BillingEndpoints.PersistChargeAsync(charge, 1, http!, tenant, db, ct);
+        await BillingEndpoints.PersistChargeAsync(charge, 1, http, tenant, db, ct);
         return Results.Created($"/charges/{charge.Id}", new { charge.Id, Competence = request.Competence, subscription.PriceCents, charge.DueDate });
     }
 

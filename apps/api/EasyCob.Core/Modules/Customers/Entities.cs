@@ -8,8 +8,20 @@ public sealed class Customer : ITenantEntity
     public Guid TenantId { get; set; }
     public required string Name { get; set; }
     public string? Document { get; set; }
+    public Guid? PortfolioId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ArchivedAt { get; set; }
+}
+
+public sealed class Portfolio : ITenantEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public required string Name { get; set; }
+    public required string NormalizedName { get; set; }
+    public string? Description { get; set; }
+    public Guid ResponsibleUserId { get; set; }
+    public bool Active { get; set; } = true;
 }
 
 public sealed class Contact : ITenantEntity

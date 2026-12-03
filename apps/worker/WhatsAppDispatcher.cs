@@ -149,6 +149,12 @@ public sealed class WhatsAppDispatcher(
                 .SingleOrDefaultAsync(ct);
             if (conversationCustomerId is not { } conversationCustomer) return Fail(message, "context-unavailable");
             customerId = conversationCustomer;
+            var customer = await db.Customers.IgnoreQueryFilters().AsNoTracking()
+                .SingleOrDefaultAsync(x => x.TenantId == message.TenantId && x.Id == customerId, ct);
+            if (customer is null) return Fail(message, "context-unavailable");
+            if (customer.ArchivedAt is not null) return Cancel(message, "customer-archived");
+            if (customer.PortfolioId is not null && !await db.Portfolios.IgnoreQueryFilters().AnyAsync(x => x.TenantId == message.TenantId && x.Id == customer.PortfolioId && x.Active, ct))
+                return Cancel(message, "portfolio-inactive");
             values = new Dictionary<string, string>();
         }
         else

@@ -65,9 +65,14 @@ internal static class MessagingEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin"));
 
         var messages = app.MapGroup("/messages").RequireAuthorization();
-        messages.MapGet("/", async (MessageStatus? status, int? page, EasyCobDbContext db, CancellationToken ct) =>
+        messages.MapGet("/", async (MessageStatus? status, int? page, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             var query = db.Messages.AsQueryable();
+            if (http.User.IsInRole("Collector"))
+            {
+                var customers = PortfolioEndpoints.VisibleCustomers(http, db);
+                query = query.Where(x => db.Conversations.Any(c => c.Id == x.ConversationId && customers.Any(u => u.Id == c.CustomerId)));
+            }
             if (status.HasValue) query = query.Where(x => x.Status == status);
             return await query.OrderByDescending(x => x.CreatedAt).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
                 .Select(x => new
@@ -90,8 +95,10 @@ internal static class MessagingEndpoints
                     TemplateVersion = db.MessageTemplates.Where(t => t.Id == x.MessageTemplateId).Select(t => (int?)t.Version).FirstOrDefault()
                 }).ToListAsync(ct);
         });
-        messages.MapPost("/preview", async (ManualMessageRequest request, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
+        messages.MapPost("/preview", async (ManualMessageRequest request, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
+            var customers = PortfolioEndpoints.VisibleCustomers(http, db);
+            if (!await db.Charges.AnyAsync(x => x.Id == request.ChargeId && customers.Any(c => c.Id == x.CustomerId), ct)) return Results.NotFound();
             var prepared = await PrepareManualAsync(request, tenant, db, ct);
             if (prepared.Failure is not null) return prepared.Failure;
             var template = prepared.Template!;
@@ -106,13 +113,16 @@ internal static class MessagingEndpoints
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
         messages.MapPost("/manual", async (ManualMessageRequest request, HttpContext http, TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
+            var customers = PortfolioEndpoints.ManagedCustomers(http, db);
+            if (!await db.Charges.AnyAsync(x => x.Id == request.ChargeId && customers.Any(c => c.Id == x.CustomerId), ct)) return Results.NotFound();
             var key = http.Request.Headers["Idempotency-Key"].ToString().Trim();
             if (key.Length > 64) return Invalid("Idempotency-Key", "Idempotency-Key deve ter até 64 caracteres.");
             if (key.Length != 0)
             {
                 await MessageSendLock.AcquireForKeyAsync(db, tenant.TenantId, key, ct);
-                var existingId = await db.Messages.Where(x => x.IdempotencyKey == key).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
+                var existingId = await db.Messages.Where(x => x.IdempotencyKey == key && x.ChargeId == request.ChargeId).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(ct);
                 if (existingId is { } same) return Results.Accepted($"/messages/{same}", new { id = same });
+                if (await db.Messages.AnyAsync(x => x.IdempotencyKey == key, ct)) return Results.Conflict(new { error = "Chave já utilizada." });
             }
 
             var prepared = await PrepareManualAsync(request, tenant, db, ct);
@@ -136,7 +146,8 @@ internal static class MessagingEndpoints
 
             var spacing = TimeSpan.FromSeconds(Math.Max(0, config.GetValue("Messaging:BulkSpacingSeconds", 2)));
             var today = await TenantTodayAsync(tenant, db, ct);
-            var overdue = (await db.Charges.Where(x => chargeIds.Contains(x.Id) && x.Status == ChargeStatus.Overdue).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            var customers = PortfolioEndpoints.ManagedCustomers(http, db);
+            var overdue = (await db.Charges.Where(x => chargeIds.Contains(x.Id) && x.Status == ChargeStatus.Overdue && customers.Any(c => c.Id == x.CustomerId)).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
             var start = DateTimeOffset.UtcNow;
             var scheduledCount = 0;
             var results = new List<BulkItemResult>();
@@ -177,6 +188,8 @@ internal static class MessagingEndpoints
         {
             var message = await db.Messages.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (message is null) return Results.NotFound();
+            var customers = PortfolioEndpoints.VisibleCustomers(http, db);
+            if (!await db.Conversations.AnyAsync(x => x.Id == message.ConversationId && customers.Any(c => c.Id == x.CustomerId), ct)) return Results.NotFound();
             if (message.Status != MessageStatus.Failed) return Results.Conflict(new { error = "Somente mensagens com falha podem ser reenviadas." });
             message.Status = MessageStatus.Pending;
             message.ScheduledAt = DateTimeOffset.UtcNow;

@@ -13,9 +13,10 @@ internal static class BillingEndpoints
     public static void MapBilling(this WebApplication app)
     {
         var group = app.MapGroup("/charges").RequireAuthorization();
-        group.MapGet("/", async (ChargeStatus? status, Guid? customerId, Guid? subscriptionId, int? page, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapGet("/", async (ChargeStatus? status, Guid? customerId, Guid? subscriptionId, int? page, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
             var query = db.Charges.AsQueryable();
+            if (http.User.IsInRole("Collector")) { var customers = PortfolioEndpoints.VisibleCustomers(http, db); query = query.Where(x => customers.Any(c => c.Id == x.CustomerId)); }
             if (status.HasValue) query = query.Where(x => x.Status == status);
             if (customerId.HasValue) query = query.Where(x => x.CustomerId == customerId);
             if (subscriptionId.HasValue) query = query.Where(x => x.SubscriptionId == subscriptionId);
@@ -23,9 +24,10 @@ internal static class BillingEndpoints
                 .Select(x => new { x.Id, x.CustomerId, x.SubscriptionId, x.Description, x.Amount, x.DueDate, x.Status }).ToListAsync(ct);
         });
 
-        group.MapGet("/{id:guid}", async (Guid id, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapGet("/{id:guid}", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
-            var charge = await db.Charges.Where(x => x.Id == id).Select(x => new
+            var customers = PortfolioEndpoints.VisibleCustomers(http, db);
+            var charge = await db.Charges.Where(x => x.Id == id && customers.Any(c => c.Id == x.CustomerId)).Select(x => new
             {
                 x.Id,
                 x.CustomerId,
@@ -48,7 +50,7 @@ internal static class BillingEndpoints
             if (string.IsNullOrWhiteSpace(request.Description)) errors["description"] = ["Descrição é obrigatória."];
             if (roundedAmount <= 0) errors["amount"] = ["Valor deve ser pelo menos 0,01."];
             if (request.Installments is < 1 or > 120) errors["installments"] = ["Quantidade deve estar entre 1 e 120."];
-            if (!await db.Customers.AnyAsync(x => x.Id == request.CustomerId && x.ArchivedAt == null, ct)) errors["customerId"] = ["Cliente não encontrado."];
+            if (!await PortfolioEndpoints.ManagedCustomers(http, db).AnyAsync(x => x.Id == request.CustomerId && x.ArchivedAt == null, ct)) errors["customerId"] = ["Cliente não encontrado."];
             if (errors.Count != 0) return Results.ValidationProblem(errors);
 
             var charge = new Charge

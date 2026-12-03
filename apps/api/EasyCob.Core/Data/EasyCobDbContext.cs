@@ -15,6 +15,7 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<Portfolio> Portfolios => Set<Portfolio>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<Charge> Charges => Set<Charge>();
     public DbSet<Product> Products => Set<Product>();
@@ -34,6 +35,7 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
     {
         modelBuilder.Entity<User>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Customer>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
+        modelBuilder.Entity<Portfolio>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Contact>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Charge>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Product>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
@@ -51,6 +53,7 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
 
         modelBuilder.Entity<User>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Customer>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Portfolio>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Contact>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Charge>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Product>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
@@ -67,6 +70,8 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
         modelBuilder.Entity<InboxMessage>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
 
         modelBuilder.Entity<Customer>().HasAlternateKey(x => new { x.TenantId, x.Id });
+        modelBuilder.Entity<User>().HasAlternateKey(x => new { x.TenantId, x.Id });
+        modelBuilder.Entity<Portfolio>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Charge>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Product>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Subscription>().HasAlternateKey(x => new { x.TenantId, x.Id });
@@ -74,6 +79,8 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
         modelBuilder.Entity<Conversation>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<MessageTemplate>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Contact>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<Customer>().HasOne<Portfolio>().WithMany().HasForeignKey(x => new { x.TenantId, x.PortfolioId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Portfolio>().HasOne<User>().WithMany().HasForeignKey(x => new { x.TenantId, x.ResponsibleUserId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Charge>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Subscription>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Subscription>().HasOne<Product>().WithMany().HasForeignKey(x => new { x.TenantId, x.ProductId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
@@ -89,6 +96,7 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
 
         modelBuilder.Entity<User>().HasIndex(x => new { x.TenantId, x.ExternalId }).IsUnique();
         modelBuilder.Entity<Customer>().HasIndex(x => new { x.TenantId, x.Document }).IsUnique();
+        modelBuilder.Entity<Portfolio>().HasIndex(x => new { x.TenantId, x.NormalizedName }).IsUnique();
         modelBuilder.Entity<Contact>().HasIndex(x => new { x.TenantId, x.CustomerId });
         modelBuilder.Entity<Charge>().HasIndex(x => new { x.TenantId, x.CustomerId, x.DueDate });
         modelBuilder.Entity<Product>().HasIndex(x => new { x.TenantId, x.Name });
