@@ -173,6 +173,7 @@ app.MapGet("/health/ready", async (EasyCobDbContext db, CancellationToken ct) =>
         ? Results.Ok(new { status = "ready" })
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).DisableRateLimiting();
 app.MapCustomers();
+app.MapPortfolios();
 app.MapBilling();
 app.MapSubscriptions();
 app.MapMessaging();

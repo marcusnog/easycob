@@ -25,6 +25,7 @@ using Microsoft.Extensions.Options;
 
 namespace EasyCob.IntegrationTests;
 
+[Collection("API")]
 public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
 {
     private readonly EasyCobApiFactory factory;
@@ -575,7 +576,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
         var seed = await SeedManualAsync();
         var before = DateTimeOffset.UtcNow;
 
-        var response = await ClientAs("Collector").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+        var response = await ClientAs("Finance").PostAsJsonAsync("/messages/manual", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var id = (await response.Content.ReadFromJsonAsync<IdResponse>())!.Id;
@@ -784,7 +785,7 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     {
         var seed = await SeedManualAsync(bodyPreview: "Olá {{1}}, parcela {{2}}.");
 
-        var response = await ClientAs("Collector").PostAsJsonAsync("/messages/preview", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
+        var response = await ClientAs("Finance").PostAsJsonAsync("/messages/preview", new { chargeId = seed.ChargeId, messageTemplateId = seed.TemplateId });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var preview = (await response.Content.ReadFromJsonAsync<PreviewResponse>())!;

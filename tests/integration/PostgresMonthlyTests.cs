@@ -72,6 +72,13 @@ public sealed class PostgresMonthlyTests
         var afterEnd = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", new { competence = "2027-03" });
         Assert.Equal(concurrent[0].StatusCode == HttpStatusCode.Created ? HttpStatusCode.OK : HttpStatusCode.Conflict, afterEnd.StatusCode);
         Assert.InRange(await verify.Charges.CountAsync(x => x.SubscriptionId == subscriptionId && x.Competence == new DateOnly(2027, 3, 1)), 0, 1);
+        var financeId = await verify.Users.Where(x => x.Role == UserRole.Finance).Select(x => x.Id).FirstAsync();
+        client.DefaultRequestHeaders.Remove("X-Role");
+        client.DefaultRequestHeaders.Add("X-Role", "Owner");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/portfolios")).StatusCode);
+        var portfolioRequests = await Task.WhenAll(Enumerable.Range(0, 2).Select(i => client.PostAsJsonAsync("/portfolios", new { name = i == 0 ? "Carteira Teste" : "carteira teste", responsibleUserId = financeId, active = true })));
+        Assert.Single(portfolioRequests, x => x.StatusCode == HttpStatusCode.Created);
+        Assert.Single(portfolioRequests, x => x.StatusCode == HttpStatusCode.Conflict);
     }
 
     private sealed class PostgresFactory(string connection) : WebApplicationFactory<Program>

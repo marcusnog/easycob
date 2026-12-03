@@ -15,9 +15,9 @@ internal static class CustomersEndpoints
     {
         var group = app.MapGroup("/customers").RequireAuthorization();
 
-        group.MapGet("/", async (string? search, int? page, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapGet("/", async (string? search, int? page, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
-            var query = db.Customers.Where(x => x.ArchivedAt == null);
+            var query = PortfolioEndpoints.VisibleCustomers(http, db).Where(x => x.ArchivedAt == null);
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim();
@@ -27,25 +27,28 @@ internal static class CustomersEndpoints
                     : query.Where(x => x.Name.ToLower().Contains(term.ToLower()) || (document != null && x.Document != null && x.Document.Contains(document)));
             }
             return await query.OrderBy(x => x.Name).ThenBy(x => x.Id).Skip((Math.Max(page ?? 1, 1) - 1) * 50).Take(50)
-                .Select(x => new { x.Id, x.Name, x.Document, x.CreatedAt }).ToListAsync(ct);
+                .Select(x => new { x.Id, x.Name, x.Document, x.PortfolioId, x.CreatedAt }).ToListAsync(ct);
         });
 
-        group.MapGet("/{id:guid}", async (Guid id, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapGet("/{id:guid}", async (Guid id, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
-            var customer = await db.Customers.Where(x => x.Id == id && x.ArchivedAt == null)
-                .Select(x => new { x.Id, x.Name, x.Document, Contacts = db.Contacts.Where(c => c.CustomerId == x.Id).ToArray() })
+            var customer = await PortfolioEndpoints.VisibleCustomers(http, db).Where(x => x.Id == id && x.ArchivedAt == null)
+                .Select(x => new { x.Id, x.Name, x.Document, x.PortfolioId, Contacts = db.Contacts.Where(c => c.CustomerId == x.Id).ToArray() })
                 .SingleOrDefaultAsync(ct);
             return customer is null ? Results.NotFound() : Results.Ok(customer);
         });
 
-        group.MapPost("/", async (CustomerRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapPost("/", async (CustomerRequest request, HttpContext http, EasyCob.Core.Tenancy.TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name)) return Invalid("name", "Nome é obrigatório.");
+            if (request.PortfolioId is null && http.User.IsInRole("Collector")) return Invalid("portfolioId", "Carteira é obrigatória.");
+            if (request.PortfolioId is not null) await SubscriptionEndpoints.Lock(db, tenant.TenantId, $"portfolio:{request.PortfolioId}", ct);
+            if (request.PortfolioId is not null && !await PortfolioEndpoints.ManagedPortfolios(http, db).AnyAsync(x => x.Id == request.PortfolioId && x.Active, ct)) return Invalid("portfolioId", "Carteira não encontrada ou inativa.");
             var document = NormalizeDocument(request.Document);
             if (document is not null && await db.Customers.AnyAsync(x => x.Document == document, ct))
                 return Results.Conflict(new { error = "Já existe cliente com este documento." });
 
-            var customer = new Customer { Name = request.Name.Trim(), Document = document };
+            var customer = new Customer { Name = request.Name.Trim(), Document = document, PortfolioId = request.PortfolioId };
             db.Customers.Add(customer);
             db.Audit(http.User, "customer.created", nameof(Customer), customer.Id);
             try { await db.SaveChangesAsync(ct); }
@@ -53,16 +56,19 @@ internal static class CustomersEndpoints
             return Results.Created($"/customers/{customer.Id}", new { customer.Id });
         }).RequireAuthorization(policy => policy.RequireRole("Owner", "Admin", "Finance", "Collector"));
 
-        group.MapPut("/{id:guid}", async (Guid id, CustomerRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
+        group.MapPut("/{id:guid}", async (Guid id, CustomerRequest request, HttpContext http, EasyCob.Core.Tenancy.TenantContext tenant, EasyCobDbContext db, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name)) return Invalid("name", "Nome é obrigatório.");
-            var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id && x.ArchivedAt == null, ct);
+            var customer = await PortfolioEndpoints.ManagedCustomers(http, db).SingleOrDefaultAsync(x => x.Id == id && x.ArchivedAt == null, ct);
             if (customer is null) return Results.NotFound();
+            if (request.PortfolioId is not null && request.PortfolioId != customer.PortfolioId) await SubscriptionEndpoints.Lock(db, tenant.TenantId, $"portfolio:{request.PortfolioId}", ct);
+            if (request.PortfolioId is not null && request.PortfolioId != customer.PortfolioId && !await PortfolioEndpoints.ManagedPortfolios(http, db).AnyAsync(x => x.Id == request.PortfolioId && x.Active, ct)) return Invalid("portfolioId", "Carteira não encontrada ou inativa.");
             var document = NormalizeDocument(request.Document);
             if (document is not null && await db.Customers.AnyAsync(x => x.Id != id && x.Document == document, ct))
                 return Results.Conflict(new { error = "Já existe cliente com este documento." });
             customer.Name = request.Name.Trim();
             customer.Document = document;
+            customer.PortfolioId = request.PortfolioId ?? customer.PortfolioId;
             db.Audit(http.User, "customer.updated", nameof(Customer), id);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException e) when (IsDuplicateDocument(e)) { return DocumentConflict(); }
@@ -82,7 +88,7 @@ internal static class CustomersEndpoints
 
         group.MapPost("/{customerId:guid}/contacts", async (Guid customerId, ContactRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
-            if (!await db.Customers.AnyAsync(x => x.Id == customerId && x.ArchivedAt == null, ct)) return Results.NotFound();
+            if (!await PortfolioEndpoints.ManagedCustomers(http, db).AnyAsync(x => x.Id == customerId && x.ArchivedAt == null, ct)) return Results.NotFound();
             var phone = NormalizePhone(request.Phone);
             var email = EmptyToNull(request.Email);
             if (!string.IsNullOrWhiteSpace(request.Phone) && phone is null) return Invalid("phone", "Telefone deve conter de 10 a 15 dígitos.");
@@ -104,6 +110,7 @@ internal static class CustomersEndpoints
 
         group.MapPut("/{customerId:guid}/contacts/{id:guid}/consent", async (Guid customerId, Guid id, ConsentRequest request, HttpContext http, EasyCobDbContext db, CancellationToken ct) =>
         {
+            if (!await PortfolioEndpoints.ManagedCustomers(http, db).AnyAsync(x => x.Id == customerId && x.ArchivedAt == null, ct)) return Results.NotFound();
             var contact = await db.Contacts.SingleOrDefaultAsync(x => x.Id == id && x.CustomerId == customerId, ct);
             if (contact is null) return Results.NotFound();
             if (request.OptIn && string.IsNullOrWhiteSpace(contact.Phone)) return Invalid("phone", "Contato sem telefone.");
@@ -226,7 +233,7 @@ internal static class CustomersEndpoints
     private static IResult Invalid(string key, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [key] = [message] });
 }
 
-internal sealed record CustomerRequest(string Name, string? Document);
+internal sealed record CustomerRequest(string Name, string? Document, Guid? PortfolioId = null);
 internal sealed record ContactRequest(string? Phone, string? Email, bool WhatsAppOptIn);
 internal sealed record ConsentRequest(bool OptIn);
 internal sealed class CustomerCsvRow
