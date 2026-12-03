@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text;
 using System.Security.Cryptography;
 using EasyCob.Core.Modules.Audit;
+using EasyCob.Core.Modules.Billing;
+using EasyCob.Core.Modules.Customers;
 using EasyCob.Core.Tenancy;
 using EasyCob.Core.Data;
 using EasyCob.Core.Modules.Tenancy;
@@ -27,6 +30,155 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     private readonly EasyCobApiFactory factory;
 
     public BackendApiTests(EasyCobApiFactory factory) => this.factory = factory;
+
+    [Fact]
+    public async Task Subscription_ContractPriceAndMonthlyCharges_PreserveHistory()
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Finance");
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Alfa", document = Guid.NewGuid().ToString("N") });
+        var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var productData = new { name = "Serviço", description = "Mensal", defaultPriceCents = 15000, active = true, periodicity = "monthly" };
+        var product = await client.PostAsJsonAsync("/products", productData);
+        Assert.Equal(HttpStatusCode.Created, product.StatusCode);
+        var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var subscription = await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 12000, startDate = "2027-01-01", firstDueDate = "2027-01-31", referenceDay = 31 });
+        Assert.Equal(HttpStatusCode.Created, subscription.StatusCode);
+        var subscriptionId = (await subscription.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync($"/products/{productId}", new { name = "Serviço", description = "Mensal", defaultPriceCents = 16000, active = false, periodicity = "monthly" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 12000, startDate = "2027-01-01", firstDueDate = "2027-01-31", referenceDay = 31 })).StatusCode);
+        var january = new { competence = "2027-01" };
+        var first = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var firstBody = await first.Content.ReadFromJsonAsync<JsonElement>();
+        var repeat = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+        Assert.Equal(firstBody.GetProperty("id").GetGuid(), (await repeat.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+        var february = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", new { competence = "2027-02" });
+        var februaryBody = await february.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(12000, februaryBody.GetProperty("priceCents").GetInt32());
+        Assert.Equal("2027-02-28", februaryBody.GetProperty("dueDate").GetString());
+        var march = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges/preview", new { competence = "2027-03" });
+        Assert.Equal("2027-03-31", (await march.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("dueDate").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", new { competence = "2026-12" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/end", new { effectiveDate = "2027-03-31" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", new { competence = "2027-03" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january)).StatusCode);
+        var history = await client.GetFromJsonAsync<JsonElement[]>($"/charges?customerId={customerId}&subscriptionId={subscriptionId}&status=0");
+        Assert.Equal(2, history!.Length);
+        Assert.All(history, x => Assert.Equal(subscriptionId, x.GetProperty("subscriptionId").GetGuid()));
+        using var other = factory.CreateClient();
+        other.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.SecondTenant.ToString());
+        other.DefaultRequestHeaders.Add("X-Role", "Finance");
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/products/{productId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january)).StatusCode);
+        Assert.Empty((await other.GetFromJsonAsync<JsonElement[]>($"/charges?customerId={customerId}&subscriptionId={subscriptionId}"))!);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MonthlyCharge_ArchivedOrAnonymizedCustomer_DoesNotCreateNewCharge(bool anonymize)
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Owner");
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Cliente arquivado", document = Guid.NewGuid().ToString("N") });
+        var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var product = await client.PostAsJsonAsync("/products", new { name = "Produto", defaultPriceCents = 12000, active = true, periodicity = "monthly" });
+        var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var subscription = await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 12000, startDate = "2027-01-01", firstDueDate = "2027-01-31", referenceDay = 31 });
+        var subscriptionId = (await subscription.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var january = new { competence = "2027-01" };
+        var first = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        var chargeId = (await first.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        if (!anonymize)
+            Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/customers/{customerId}")).StatusCode);
+        else
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/charges/{chargeId}/cancel", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync($"/customers/{customerId}/anonymize", null)).StatusCode);
+        }
+        var february = new { competence = "2027-02" };
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges/preview", february)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", february)).StatusCode);
+        var repeat = await client.PostAsJsonAsync($"/subscriptions/{subscriptionId}/monthly-charges", january);
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+        Assert.Equal(chargeId, (await repeat.Content.ReadFromJsonAsync<IdResponse>())!.Id);
+    }
+
+    [Fact]
+    public async Task Subscription_LastSupportedYear_ReturnsNextDueDate()
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Finance");
+        var customer = await client.PostAsJsonAsync("/customers", new { name = "Futuro", document = Guid.NewGuid().ToString("N") });
+        var customerId = (await customer.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var product = await client.PostAsJsonAsync("/products", new { name = "Futuro", defaultPriceCents = 100, active = true, periodicity = "monthly" });
+        var productId = (await product.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var subscription = await client.PostAsJsonAsync($"/customers/{customerId}/subscriptions", new { productId, priceCents = 100, startDate = "9999-03-01", firstDueDate = "9999-03-31", referenceDay = 31 });
+        var subscriptionId = (await subscription.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        var detail = await client.GetFromJsonAsync<JsonElement>($"/subscriptions/{subscriptionId}");
+        Assert.Equal("9999-03-31", detail.GetProperty("nextDueDate").GetString());
+    }
+
+    [Fact]
+    public async Task SearchAndHistory_FilterBeforePagination_FindLaterRecords()
+    {
+        var tenantId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        using (var scope = ScopeFor(tenantId))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            db.Tenants.Add(new Tenant { Id = tenantId, Name = "Paginação" });
+            for (var i = 0; i < 51; i++)
+            {
+                var customer = new Customer { Name = $"Pessoa {i:D2}" };
+                db.Customers.Add(customer);
+                db.Charges.Add(new Charge { CustomerId = customer.Id, Description = "Avulsa", Amount = 1, DueDate = new DateOnly(2026, 1, 1) });
+            }
+            db.Customers.Add(new Customer { Id = customerId, Name = "Z Alvo", Document = "123456789" });
+            db.Charges.Add(new Charge { CustomerId = customerId, Description = "Alvo", Amount = 1, DueDate = new DateOnly(2027, 1, 1) });
+            await db.SaveChangesAsync();
+        }
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", tenantId.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Viewer");
+        var customers = await client.GetFromJsonAsync<CustomerResponse[]>("/customers?search=123.456.789");
+        Assert.Equal(customerId, Assert.Single(customers!).Id);
+        var charges = await client.GetFromJsonAsync<JsonElement[]>($"/charges?customerId={customerId}");
+        Assert.Equal(customerId, Assert.Single(charges!).GetProperty("customerId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Customer_NormalizedDocumentAndSearch_UsesTenantScope()
+    {
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Tenant-Id", EasyCobApiFactory.FirstTenant.ToString());
+        client.DefaultRequestHeaders.Add("X-Role", "Finance");
+        var document = Guid.NewGuid().ToString("N");
+        var create = await client.PostAsJsonAsync("/customers", new { name = "Cliente normalizado", document = document.Insert(4, ".") });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var id = (await create.Content.ReadFromJsonAsync<IdResponse>())!.Id;
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/customers", new { name = "Duplicado", document = document.ToUpperInvariant() })).StatusCode);
+        var found = await client.GetFromJsonAsync<CustomerResponse[]>($"/customers?search={document}");
+        Assert.Single(found!);
+        var otherTenant = Guid.NewGuid();
+        using (var scope = ScopeFor(otherTenant))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            db.Tenants.Add(new Tenant { Id = otherTenant, Name = "Outra empresa" });
+            await db.SaveChangesAsync();
+        }
+        using var other = factory.CreateClient();
+        other.DefaultRequestHeaders.Add("X-Tenant-Id", otherTenant.ToString());
+        other.DefaultRequestHeaders.Add("X-Role", "Finance");
+        Assert.Empty((await other.GetFromJsonAsync<CustomerResponse[]>($"/customers?search={document}"))!);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PutAsJsonAsync($"/customers/{id}", new { name = "Não autorizado", document })).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await other.PostAsJsonAsync("/customers", new { name = "Outra empresa", document })).StatusCode);
+    }
 
     [Fact]
     public async Task CustomerAndCharge_ValidRequests_PersistCompleteFlow()

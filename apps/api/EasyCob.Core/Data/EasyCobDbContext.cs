@@ -17,6 +17,8 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<Charge> Charges => Set<Charge>();
+    public DbSet<Product> Products => Set<Product>();
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<Installment> Installments => Set<Installment>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<MessageTemplate> MessageTemplates => Set<MessageTemplate>();
@@ -34,6 +36,8 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
         modelBuilder.Entity<Customer>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Contact>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Charge>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
+        modelBuilder.Entity<Product>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
+        modelBuilder.Entity<Subscription>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Installment>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<Payment>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
         modelBuilder.Entity<MessageTemplate>().HasQueryFilter(x => x.TenantId == tenant.TenantId);
@@ -49,6 +53,8 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
         modelBuilder.Entity<Customer>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Contact>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Charge>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Product>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Subscription>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Installment>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Payment>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<MessageTemplate>().HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
@@ -62,11 +68,16 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
 
         modelBuilder.Entity<Customer>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Charge>().HasAlternateKey(x => new { x.TenantId, x.Id });
+        modelBuilder.Entity<Product>().HasAlternateKey(x => new { x.TenantId, x.Id });
+        modelBuilder.Entity<Subscription>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Installment>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Conversation>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<MessageTemplate>().HasAlternateKey(x => new { x.TenantId, x.Id });
         modelBuilder.Entity<Contact>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<Charge>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Subscription>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Subscription>().HasOne<Product>().WithMany().HasForeignKey(x => new { x.TenantId, x.ProductId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Charge>().HasOne<Subscription>().WithMany().HasForeignKey(x => new { x.TenantId, x.SubscriptionId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Installment>().HasOne<Charge>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChargeId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<Payment>().HasOne<Charge>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChargeId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Conversation>().HasOne<Customer>().WithMany().HasForeignKey(x => new { x.TenantId, x.CustomerId }).HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
@@ -80,6 +91,9 @@ public sealed class EasyCobDbContext(DbContextOptions<EasyCobDbContext> options,
         modelBuilder.Entity<Customer>().HasIndex(x => new { x.TenantId, x.Document }).IsUnique();
         modelBuilder.Entity<Contact>().HasIndex(x => new { x.TenantId, x.CustomerId });
         modelBuilder.Entity<Charge>().HasIndex(x => new { x.TenantId, x.CustomerId, x.DueDate });
+        modelBuilder.Entity<Product>().HasIndex(x => new { x.TenantId, x.Name });
+        modelBuilder.Entity<Subscription>().HasIndex(x => new { x.TenantId, x.CustomerId });
+        modelBuilder.Entity<Charge>().HasIndex(x => new { x.TenantId, x.SubscriptionId, x.Competence }).IsUnique().HasFilter("subscription_id IS NOT NULL AND competence IS NOT NULL");
         modelBuilder.Entity<Installment>().HasIndex(x => new { x.TenantId, x.ChargeId, x.Number }).IsUnique();
         modelBuilder.Entity<Payment>().HasIndex(x => new { x.TenantId, x.ExternalId }).IsUnique();
         modelBuilder.Entity<MessageTemplate>().HasIndex(x => new { x.TenantId, x.Name, x.Version }).IsUnique();
