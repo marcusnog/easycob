@@ -20,7 +20,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   let customers: Customer[] = [];
   let currentUser: CurrentUser | null = null;
   let failed = false;
-  let portfolios: { id: string; name: string; active: boolean }[] = [];
+  const portfolios: { id: string; name: string; active: boolean }[] = [];
   let portfoliosFailed = false;
   const query = params.search?.trim();
   const withoutPortfolio = params.withoutPortfolio === "true";
