@@ -5,7 +5,8 @@
 - O PR 9 incorpora o frontend do PR 5 e acrescenta carteiras, seleção de carteira no cadastro e importação, filtro de clientes legados e paginação de cobranças. A integração depende dos PRs 6 e 8; os contratos de clientes em `66c633c` ainda estão em desenvolvimento.
 - O CI de API e web passou no frontend `7bcba22383e93ca5da8b9cc8e7aaef26034d0510`. A jornada do Collector com API `b3e662aba09f20d36df806498b87fd2fc2321b06` está pendente; a existência das telas não comprova persistência ou autorização ponta a ponta.
 - Negociação, fila e webchat aguardam contratos implementados e estáveis. A proposta `5c3f83b` prevê estados de carregamento, validação, sessão ausente ou expirada, acesso negado, recurso indisponível, conflito e limite de tentativas; o formulário público deve permanecer sem dados de dívida até uma sessão OTP válida. Prévia e confirmação, tomada da conversa e limite de cinco erros devem ser verificados contra a API definitiva.
-- Pendentes também: histórico de mensagens por cliente com `GET /messages?customerId=`, filtros e totais de dívidas, regras de negociação, responsividade e acessibilidade nas novas jornadas, além da validação com WhatsApp real. Não marcar os cartões como concluídos com base apenas neste PR parcial.
+- O histórico de mensagens por cliente usa `GET /messages?customerId=` do PR 10, que precisa ser implantado antes desta tela: versões anteriores ignoram o filtro. A validação na interface com clientes distintos e a checagem do backend em PostgreSQL estão pendentes.
+- Pendentes também: filtros e totais de dívidas, regras de negociação, responsividade e acessibilidade nas novas jornadas, além da validação com WhatsApp real. Não marcar os cartões como concluídos com base apenas neste PR parcial.
 
 Status: em desenvolvimento; acompanhamento abaixo, decisões de produto/produção ainda pendentes quando não registradas nos ADRs
 

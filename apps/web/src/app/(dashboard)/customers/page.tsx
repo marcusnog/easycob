@@ -14,8 +14,10 @@ type Contact = { id: string; phone?: string; email?: string; whatsAppOptIn: bool
 type CustomerDetail = Customer & { contacts: Contact[] };
 type CurrentUser = { role: string };
 type Charge = { id: string; customerId: string; subscriptionId: string | null; description: string; amount: number; dueDate: string; status: number };
+type Message = { id: string; status: number; scheduledAt: string; chargeDescription?: string | null; templateName?: string | null };
+const messageStatuses = ["Pendente", "Enviada", "Entregue", "Lida", "Falhou", "Enviando", "Cancelada"];
 
-export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ customer?: string; search?: string; page?: string; withoutPortfolio?: string; historySubscription?: string; historyPage?: string }> }) {
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ customer?: string; search?: string; page?: string; withoutPortfolio?: string; historySubscription?: string; historyPage?: string; messagePage?: string }> }) {
   const params = await searchParams;
   let customers: Customer[] = [];
   let currentUser: CurrentUser | null = null;
@@ -43,6 +45,9 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   let subscriptionFailed = false;
   let charges: Charge[] = [];
   let historyFailed = false;
+  let messages: Message[] = [];
+  let messagesFailed = false;
+  const messagePage = Math.max(1, Number.parseInt(params.messagePage ?? "1", 10) || 1);
   const historyPage = Math.max(1, Number.parseInt(params.historyPage ?? "1", 10) || 1);
   const historySubscription = /^[\da-f-]{36}$/i.test(params.historySubscription ?? "") ? params.historySubscription : undefined;
   const historyLink = (n: number) => `/customers?${new URLSearchParams({ customer: selected!.id, ...(historySubscription ? { historySubscription } : {}), historyPage: String(n) })}#historico`;
@@ -50,6 +55,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     try { selected = await api<CustomerDetail>(`/customers/${params.customer}`); } catch { /* Exibe a falha abaixo. */ }
   }
   if (selected) {
+    try { messages = await api<Message[]>(`/messages?${new URLSearchParams({ customerId: selected.id, page: String(messagePage) })}`); } catch { messagesFailed = true; }
     try { charges = await api<Charge[]>(`/charges?${new URLSearchParams({ customerId: selected.id, ...(historySubscription ? { subscriptionId: historySubscription } : {}), page: String(historyPage) })}`); } catch { historyFailed = true; }
     try {
       subscriptions = await api<Subscription[]>(`/customers/${selected.id}/subscriptions`);
@@ -99,6 +105,11 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           {historySubscription && <Link href={`/customers?customer=${selected.id}#historico`}>Mostrar todas as cobranças</Link>}
           {historyFailed ? <p className="error" role="alert">Não foi possível carregar o histórico.</p> : charges.length === 0 ? <p className="muted">Nenhuma cobrança nesta página.</p> : <ul className="settings-list">{charges.filter(charge => charge.customerId === selected!.id && (!historySubscription || charge.subscriptionId === historySubscription)).map(charge => <li key={charge.id}><span>{charge.description} · {money(charge.amount)} · Vencimento: {charge.dueDate}</span><Link href={`/charges?charge=${charge.id}#payments`}>Abrir cobrança</Link></li>)}</ul>}
           {!historyFailed && <nav className="actions" aria-label="Paginação do histórico">{historyPage > 1 && <Link className="btn btn-secondary" href={historyLink(historyPage - 1)}>Página anterior</Link>}{charges.length === 50 && <Link className="btn btn-secondary" href={historyLink(historyPage + 1)}>Próxima página</Link>}</nav>}
+        </section>
+        <section id="mensagens" aria-labelledby="messages-title">
+          <h2 id="messages-title">Histórico de mensagens</h2>
+          {messagesFailed ? <p className="error" role="alert">Não foi possível carregar as mensagens.</p> : messages.length === 0 ? <p className="muted">Nenhuma mensagem nesta página.</p> : <ul className="settings-list">{messages.map(message => <li key={message.id}><span>{message.chargeDescription ?? "Mensagem"} · {message.templateName ?? "—"} · {new Date(message.scheduledAt).toLocaleString("pt-BR")}</span><strong>{messageStatuses[message.status] ?? "Desconhecido"}</strong></li>)}</ul>}
+          {!messagesFailed && <nav className="actions" aria-label="Paginação das mensagens">{messagePage > 1 && <Link className="btn btn-secondary" href={`/customers?customer=${selected.id}&messagePage=${messagePage - 1}#mensagens`}>Página anterior</Link>}{messages.length === 50 && <Link className="btn btn-secondary" href={`/customers?customer=${selected.id}&messagePage=${messagePage + 1}#mensagens`}>Próxima página</Link>}</nav>}
         </section>
         <div className="grid split" style={{ marginTop: "1.5rem" }}>
           {canOperate(role) ? <ContactForm customerId={selected.id} /> : <div />}
