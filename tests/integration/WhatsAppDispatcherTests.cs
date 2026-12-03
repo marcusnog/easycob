@@ -305,24 +305,12 @@ public sealed class WhatsAppDispatcherTests
     }
 
     [Fact]
-    public async Task Send_TerminalFailure_DeliversSanitizedAlertToLocalReceiver()
+    public async Task Send_TerminalFailure_PersistsSanitizedAlert()
     {
-        using var socket = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        socket.Start();
-        var port = ((IPEndPoint)socket.LocalEndpoint).Port;
-        socket.Stop();
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://localhost:{port}/");
-        listener.Start();
         var fixture = await Fixture.CreateAsync(attempts: 5);
-        using var dispatcher = fixture.Dispatcher(new RetryAfterHandler(), $"http://localhost:{port}/");
-        var send = dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None, Now);
-        var context = await listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(15));
-        using var reader = new StreamReader(context.Request.InputStream);
-        var body = await reader.ReadToEndAsync();
-        context.Response.StatusCode = 204;
-        context.Response.Close();
-        await send;
+        using var dispatcher = fixture.Dispatcher(new RetryAfterHandler());
+        await dispatcher.Send(await fixture.LoadMessageAsync(), CancellationToken.None, Now);
+        var body = await fixture.LoadAlertAsync();
 
         Assert.Contains("meta-429", body);
         Assert.DoesNotContain(Phone, body);
@@ -375,11 +363,18 @@ public sealed class WhatsAppDispatcherTests
 
     private sealed class Fixture(ServiceProvider provider, Guid tenantId, Guid messageId, Guid contactId)
     {
-        public WhatsAppDispatcher Dispatcher(HttpMessageHandler handler, string? alertUrl = null) => new(
+        public WhatsAppDispatcher Dispatcher(HttpMessageHandler handler) => new(
             provider.GetRequiredService<IServiceScopeFactory>(),
             new StubHttpClientFactory(handler),
             NullLogger<WhatsAppDispatcher>.Instance,
-            "v23.0", alertUrl);
+            "v23.0");
+
+        public async Task<string> LoadAlertAsync()
+        {
+            using var scope = provider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            return (await db.OutboxMessages.IgnoreQueryFilters().SingleAsync()).Payload;
+        }
 
         public static async Task<Fixture> CreateAsync(
             List<string>? parameters = null,

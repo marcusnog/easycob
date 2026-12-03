@@ -100,6 +100,7 @@ services:
       AWS_EC2_METADATA_DISABLED: "true"
       WhatsApp__Enabled: "false"
       Alerts__FailureUrl: ${ALERTS_FAILURE_URL:-}
+      Alerts__Secret: ${ALERTS_SECRET:-}
     depends_on:
       queue: { condition: service_started }
       migrate: { condition: service_completed_successfully }

@@ -10,4 +10,6 @@ dotnet test tests/integration/EasyCob.IntegrationTests.csproj --filter FullyQual
 docker compose -p easycob-infra-test -f tests/real-infra/compose.yaml down
 ```
 
-O teste publica duplicatas na fila, processa duas entregas simultaneamente e recria o consumidor antes de reenviar o evento. Ele verifica inbox e saldo no PostgreSQL; não comprova entrega da Meta, geração de contratos ou recuperação após a queda de um processo no meio de uma transação.
+O teste cancela o consumidor enquanto aguarda um bloqueio dentro da transação, devolve a entrega à fila, processa duplicatas simultaneamente e recria o consumidor antes de reenviar o evento. Ele verifica inbox e saldo no PostgreSQL e testa um receptor HTTP simulado indisponível e uma resposta perdida com a mesma chave de idempotência; o cancelamento não equivale a matar o processo após gravar dados antes do commit. Não comprova entrega da Meta nem geração de contratos.
+
+Com Python 3 e PyYAML instalados, `python3 tests/real-infra/check_ingress.py` verifica os recursos e parâmetros do ingress. É uma verificação estrutural, sem executar Traefik ou validar um certificado.
