@@ -1062,6 +1062,35 @@ public sealed class BackendApiTests : IClassFixture<EasyCobApiFactory>
     }
 
     [Fact]
+    public async Task WhatsAppWebhook_OptOut_NormalizesSenderAndRecordsReason()
+    {
+        var suffix = Random.Shared.Next(1000000, 9999999).ToString();
+        var localPhone = "119" + suffix;
+        var sender = "55" + localPhone;
+        Guid contactId;
+        using (var scope = ScopeFor(EasyCobApiFactory.FirstTenant))
+        {
+            var db = scope.ServiceProvider.GetRequiredService<EasyCobDbContext>();
+            var customer = new Customer { Name = "Opt-out" };
+            db.Customers.Add(customer);
+            var contact = new Contact { CustomerId = customer.Id, Phone = localPhone, WhatsAppOptIn = true };
+            db.Contacts.Add(contact);
+            await db.SaveChangesAsync();
+            contactId = contact.Id;
+        }
+        var body = JsonSerializer.Serialize(new { entry = new[] { new { changes = new[] { new { value = new { metadata = new { phone_number_id = "phone-1" }, messages = new[] { new { id = Guid.NewGuid().ToString("N"), from = sender, text = new { body = "sair" } } } } } } } } });
+        var signature = Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes("CHANGE_ME"), Encoding.UTF8.GetBytes(body)));
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        content.Headers.Add("X-Hub-Signature-256", $"sha256={signature}");
+        Assert.Equal(HttpStatusCode.OK, (await factory.CreateClient().PostAsync("/webhooks/whatsapp", content)).StatusCode);
+        using var verify = ScopeFor(EasyCobApiFactory.FirstTenant);
+        var saved = await verify.ServiceProvider.GetRequiredService<EasyCobDbContext>().Contacts.SingleAsync(x => x.Id == contactId);
+        Assert.False(saved.WhatsAppOptIn);
+        Assert.Equal("whatsapp", saved.OptOutReason);
+        Assert.NotNull(saved.OptOutAt);
+    }
+
+    [Fact]
     public async Task TenantSettings_OwnerUpdate_PersistsAndViewerIsForbidden()
     {
         var client = factory.CreateClient();

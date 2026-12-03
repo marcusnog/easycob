@@ -14,4 +14,14 @@ public sealed class DocumentRulesTests
     {
         Assert.Equal(valid, DocumentRules.IsValid(DocumentRules.Normalize(value)));
     }
+
+    [Theory]
+    [InlineData("(11) 99999-8888", "+5511999998888")]
+    [InlineData("+55 11 99999-8888", "+5511999998888")]
+    [InlineData("abc11999998888", null)]
+    [InlineData("+0000000000", null)]
+    public void Phone_Normalization_RequiresE164Shape(string value, string? expected)
+    {
+        Assert.Equal(expected, PhoneRules.Normalize(value));
+    }
 }
